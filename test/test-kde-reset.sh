@@ -187,7 +187,8 @@ check "警告有未 push commit 的 code repo" grep -q "namespaces/p1/app/：.*�
 check "全部 push 的 code repo 沒有被警告" bash -c "! grep -q 'namespaces/p1/clean/：' <<< \"${OUTPUT//\"/}\""
 check "提示 .env 會被清除" grep -q "\.env 會被清除" <<< "${OUTPUT}"
 check "提示 PVC 資料會被清除" grep -q "PVC 資料" <<< "${OUTPUT}"
-check "預覽沒有提到 kde proj data（尚未實作）" bash -c "! grep -q 'proj data' <<< \"${OUTPUT//\"/}\""
+check "預覽提示先用 kde proj data 存檔" grep -q "kde proj data p1 save" <<< "${OUTPUT}"
+check "只列出有 PVC 資料的專案一次" test "$(grep -c 'kde proj data .* save' <<< "${OUTPUT}")" -eq 1
 show_output_on_failure ${F}
 
 echo "--- -y：只處理第一類 ---"
@@ -354,6 +355,16 @@ if command -v script >/dev/null 2>&1; then
 else
     echo "  - 沒有 script(1)，略過互動測試"
 fi
+
+echo "--- get_reset_data_projects：哪些專案可能有 PVC 資料 ---"
+(
+    source ${REPO_ROOT}/scripts/utils/reset.sh
+    d=${TEST_ROOT}/data-projects
+    mkdir -p ${d}/namespaces/pa/data-0 ${d}/namespaces/pb/app/.git ${d}/namespaces/pc/.npm ${d}/namespaces/pd/data-1
+    echo x > ${d}/namespaces/pd/file.tar
+    get_reset_data_projects ${d} namespaces/pb/app/ namespaces/pd/data-1/ namespaces/pa/data-0/ namespaces/pc/.npm/ namespaces/pd/file.tar kubeconfig/
+) > ${TEST_ROOT}/data-projects.out
+check "只列出有非 code、非 . 開頭目錄的專案，已排序" test "$(paste -sd' ' ${TEST_ROOT}/data-projects.out)" == "pa pd"
 
 echo ""
 echo "===== 結果：${PASSED_TESTS}/${TOTAL_TESTS} 通過 ====="

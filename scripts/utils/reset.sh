@@ -255,3 +255,24 @@ ask_reset_yes_no() {
     read -r answer || true
     [[ "${answer}" == "y" || "${answer}" == "Y" ]]
 }
+
+# 列出可能有 PVC 資料、會被 reset 刪掉的專案（ADR-0003 決策 6）：
+# 被 ignore 的項目中，namespaces/<proj>/<dir>/ 這一層、不是 git repo（code）也不以 . 開頭（快取）的目錄。
+# 不查詢叢集（reset 時環境多半已停止或即將停止），所以是「可能」：用來提示先執行 kde proj data save。
+# 輸出：專案名稱，一行一個，已排序、不重複。
+get_reset_data_projects() {
+    local env_dir=$1
+    shift
+    local item rel proj dir
+    for item in "$@"; do
+        rel=${item%/}
+        [[ "${rel}" == namespaces/*/* ]] || continue
+        proj=${rel#namespaces/}
+        dir=${proj#*/}
+        proj=${proj%%/*}
+        # 只看專案目錄的第一層子目錄
+        [[ "${dir}" != */* && "${dir}" != .* && -n "${dir}" ]] || continue
+        [[ -d "${env_dir}/${rel}" && ! -e "${env_dir}/${rel}/.git" ]] || continue
+        echo "${proj}"
+    done | LC_ALL=C sort -u
+}

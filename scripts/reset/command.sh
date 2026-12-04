@@ -148,7 +148,18 @@ fi
 if [[ ${#RESET_IGNORED_ITEMS[@]} -gt 0 ]]; then
     echo "  - PVC 資料一律清除（存在環境目錄底下、被 ignore 的資料都會刪除）"
 fi
-# TODO(ADR-0003 決策 6)：kde proj data 實作後，在這裡提示可以先用 kde proj data <proj> save 保存 PVC 資料
+# 有 PVC 資料的專案，提示可以先存檔（決策 6）。存檔放在 workspace 根目錄的 .kde-data/，reset 不會碰到
+RESET_DATA_PROJECTS=$(get_reset_data_projects "${RESET_ENV_DIR}" "${RESET_IGNORED_ITEMS[@]}")
+if [[ -n "${RESET_DATA_PROJECTS}" ]]; then
+    echo "  - 下列專案可能有 PVC 資料。要保留的話，先取消，執行下面的指令存檔後再 reset"
+    echo "    （存檔放在 workspace 的 .kde-data/，reset 不會刪除；之後用 kde proj data <專案> restore 還原）："
+    if [[ "${RESET_ENV}" != "${CUR_ENV}" ]]; then
+        echo "      kde use ${RESET_ENV}"
+    fi
+    while IFS= read -r RESET_DATA_PROJECT; do
+        echo "      kde proj data ${RESET_DATA_PROJECT} save"
+    done <<< "${RESET_DATA_PROJECTS}"
+fi
 for item in "${RESET_IGNORED_ITEMS[@]}"; do
     if [[ "${item}" == ".env" ]]; then
         echo "  - .env 會被清除，port 等本機設定下次啟動時要重新輸入"
