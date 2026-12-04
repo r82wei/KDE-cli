@@ -497,3 +497,50 @@ read_project_data_manifest() {
     done < "${file}"
     echo ""
 }
+
+# ---------------------------------------------------------------------------
+# 專案是否在跑
+# ---------------------------------------------------------------------------
+
+# 專案的部署狀態：true / false / error（環境在跑但查詢失敗）
+#   環境沒在跑 → false：沒有東西在寫入
+#   環境在跑：namespace 存在且有任何 Pod（不論狀態，Terminating 也算）→ true
+get_project_deploy_state() {
+    local proj=$1 out
+    if [[ $(is_env_running "${CUR_ENV}") != "true" ]]; then
+        echo "false"
+        return 0
+    fi
+    # --ignore-not-found：namespace 不存在時輸出空字串、回傳 0；連不上叢集時才回傳非零，兩者才分得開
+    if ! out=$(run_project_data_kubectl "ns=\$(kubectl get namespace '${proj}' --ignore-not-found -o name) || exit 1; [ -z \"\${ns}\" ] && exit 0; kubectl -n '${proj}' get pods --no-headers -o name"); then
+        echo "error"
+        return 0
+    fi
+    if [[ -n "${out//[[:space:]]/}" ]]; then
+        echo "true"
+    else
+        echo "false"
+    fi
+}
+
+# 專案是否已部署。查詢失敗時當成已部署（並警告）：寧可拒絕還原，也不要覆蓋正在被寫入的資料
+is_project_deployed() {
+    local state
+    state=$(get_project_deploy_state "$1")
+    if [[ "${state}" == "error" ]]; then
+        echo "⚠️  無法向叢集查詢專案 $1 的 Pod，視為已部署" >&2
+        echo "true"
+    else
+        echo "${state}"
+    fi
+}
+
+# restore 用：專案已部署時拒絕。kde 不自動停止服務，由使用者自己 undeploy，等於多一道確認
+exit_if_project_deployed() {
+    if [[ $(is_project_deployed "$1") == "true" ]]; then
+        echo "❌ 專案 $1 正在執行，還原會覆蓋它正在使用的資料" >&2
+        echo "   請先執行：kde proj undeploy $1" >&2
+        return 1
+    fi
+    return 0
+}
