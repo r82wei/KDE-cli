@@ -42,7 +42,7 @@ Current tests, grouped by what they cover:
 
 | Area | Tests |
 |---|---|
-| Pipeline | `test-pipeline-args.sh`, `test-allow-failure.sh`, `test-only-manual.sh` |
+| Pipeline | `test-pipeline-args.sh`, `test-allow-failure.sh`, `test-only-manual.sh`, `test-docker-config-mount.sh` |
 | Non-interactive execution | `test-exec-no-tty.sh`, `test-pod-exec-args.sh`, `test-proj-exec-volumes.sh`, `test-exec-integration.sh` |
 | code-server | `test-code-server-mounts.sh`, `test-code-server-agent-args.sh`, `test-agent-entrypoint.sh`, `test-install-scripts.sh` |
 | openclaw | `test-openclaw-args.sh`, `test-openclaw-container-args.sh`, `test-openclaw-lifecycle.sh`, `test-openclaw-entrypoint.sh`, `test-openclaw-kde-wrapper.sh` |

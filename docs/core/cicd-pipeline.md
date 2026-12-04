@@ -29,6 +29,7 @@
         - `${PROJECT_PATH}/.pipeline.env` - Pipeline 階段間傳遞的環境變數上一階段輸出的環境變數（如果存在）
 - 檔案掛載
     - CICD pipeline 各階段執行環境會自動掛載 `專案資料夾` 作為 workdir
+    - 主機的 `~/.docker` 存在時會自動掛載到各階段（同路徑、可寫），並設定 `DOCKER_CONFIG` 指向它；主機上 `docker login` 過的 registry 認證可直接使用，不需另外設定掛載
     - 各階段的 Artifact 可以直接輸出在 `專案資料夾` 底下
     - 可以透過 project.env 定義 `KDE_PIPELINE_STAGE_[階段名稱]_MOUNT_[自定義名稱]=${PROJECT_PATH}/libs:${PROJECT_PATH}/libs` 掛載 CICD pipeline 特定階段的特定檔案或資料夾
     - 可以透過 project.env 定義 `KDE_MOUNT_[自定義名稱]=${}/.ssh:${PROJECT_PATH}/.ssh` CICD pipeline 全部階段掛載特定檔案或資料夾
@@ -424,15 +425,11 @@ KDE_PIPELINE_STAGE_build_MOUNT_LIBS=${HOME}/shared-libs:/workspace/libs:ro
 
 # 掛載測試資料到 test 階段
 KDE_PIPELINE_STAGE_test_MOUNT_DATA=${PROJECT_PATH}/test-data:/test-data:ro
-
-# 掛載 Docker config 到 release 階段
-KDE_PIPELINE_STAGE_release_MOUNT_DOCKER_CONFIG=${HOME}/.docker:/root/.docker:ro
 ```
 
 **使用場景**：
 - 掛載共用的函式庫或工具
 - 掛載測試資料檔案
-- 掛載 Docker Registry 認證
 - 掛載 SSH 金鑰進行 Git 操作
 
 ### Pipeline 階段間環境變數傳遞
@@ -514,7 +511,7 @@ KDE_PIPELINE_STAGE_test_IMAGE=node:20
 # Release 階段（建置 Docker 映像）
 KDE_PIPELINE_STAGE_release_SCRIPT=release.sh
 KDE_PIPELINE_STAGE_release_IMAGE=docker:latest
-KDE_PIPELINE_STAGE_release_MOUNT_DOCKER_CONFIG=${HOME}/.docker:/root/.docker:ro
+# Registry 認證：主機的 ~/.docker 會自動掛載，不需設定 MOUNT
 
 # Deploy 階段
 KDE_PIPELINE_STAGE_deploy_SCRIPT=deploy.sh

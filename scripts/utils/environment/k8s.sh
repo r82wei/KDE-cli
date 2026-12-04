@@ -346,6 +346,18 @@ exec_bash_in_deploy_env_with_projects() {
     bash
 }
 
+# 把主機的 docker 設定（registry 登入憑證等）掛進專案容器，讓 pipeline 能拉/推私有映像。
+# - 只在 ${HOME}/.docker 存在時掛載：來源不存在時 docker 會在主機上以 root 建出空目錄。
+# - 另設 DOCKER_CONFIG：容器內的 HOME 取自掛進去的 /etc/passwd，不一定等於這裡的 ${HOME}
+#   （例如從 code-server 容器內執行時 HOME=/home/coder），docker client 會找錯位置。
+# - 可寫掛載：容器內 docker login 的結果會保留到主機。
+# 輸出給 docker run 直接展開（未加引號）的參數字串；目錄不存在時輸出空字串。
+get_docker_config_opts() {
+    if [[ -d "${HOME}/.docker" ]]; then
+        echo "-v ${HOME}/.docker:${HOME}/.docker -e DOCKER_CONFIG=${HOME}/.docker"
+    fi
+}
+
 # project exec 、build、deploy 使用
 # 進入 deploy-env 容器中的 Bash 環境(expose port)，並且把 Volumes/{PROJECT_NAME} 的資料夾掛載進去 (使用 TTY 模式執行命令)
 exec_script_in_container_with_project_and_port() {
@@ -390,6 +402,7 @@ exec_script_in_container_with_project_and_port() {
     -v /etc/passwd:/etc/passwd:ro \
     -v /etc/group:/etc/group:ro \
     -v /var/run/docker.sock:/var/run/docker.sock:ro \
+    $(get_docker_config_opts) \
     ${DOCKER_VOLUMES} \
     -v ${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${PROJECT_NAME}:${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${PROJECT_NAME} \
     ${DOCKER_IMAGE} \
@@ -458,6 +471,7 @@ exec_script_in_container_with_project() {
     -v /etc/passwd:/etc/passwd:ro \
     -v /etc/group:/etc/group:ro \
     -v /var/run/docker.sock:/var/run/docker.sock:ro \
+    $(get_docker_config_opts) \
     ${DOCKER_VOLUMES} \
     -v ${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${PROJECT_NAME}:${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${PROJECT_NAME} \
     ${DOCKER_IMAGE} \
@@ -520,7 +534,7 @@ exec_script_in_container_with_project_no_tty() {
     -v /etc/passwd:/etc/passwd:ro \
     -v /etc/group:/etc/group:ro \
     -v /var/run/docker.sock:/var/run/docker.sock:ro \
-    -v ${HOME}/.docker:/${HOME}/.docker \
+    $(get_docker_config_opts) \
     -v ${HOME}/.netrc:/${HOME}/.netrc \
     ${DOCKER_VOLUMES} \
     -v ${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${PROJECT_NAME}:${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${PROJECT_NAME} \

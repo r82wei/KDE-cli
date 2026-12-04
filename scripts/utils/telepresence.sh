@@ -166,7 +166,7 @@ exec_script_in_container_with_project() {
     -v /etc/passwd:/etc/passwd:ro \
     -v /etc/group:/etc/group:ro \
     -v /var/run/docker.sock:/var/run/docker.sock:ro \
-    -v ${HOME}/.docker:/${HOME_IN_CONTAINER}/.docker \
+    $(get_docker_config_opts) \
     -v ${HOME}/.netrc:/${HOME_IN_CONTAINER}/.netrc \
     -v ${KUBECONFIG}:/.kube/config \
     -v ${ENVIRONMENT_PATH}/.telepresence/mounts/local/${NAMESPACE}:${ENVIRONMENT_PATH}/.telepresence/mounts/local/${NAMESPACE} \
