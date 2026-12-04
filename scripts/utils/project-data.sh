@@ -1526,3 +1526,66 @@ restore_project_data() {
     fi
     return 0
 }
+
+# ---------------------------------------------------------------------------
+# list
+# ---------------------------------------------------------------------------
+
+# 列出存檔。預設列本機（由新到舊）；--remote 列 registry 上的 tag
+list_project_data() {
+    local proj=$1
+    if [[ "${DATA_REMOTE}" == "true" ]]; then
+        list_project_data_remote "${proj}"
+        return $?
+    fi
+
+    local project_path ref_digest="" i tag notes
+    project_path="${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${proj}"
+    load_project_data_index "${proj}" || return 1
+    if [[ ${#DATA_INDEX_TAGS[@]} -eq 0 ]]; then
+        echo "${proj} 在本機沒有存檔"
+        return 0
+    fi
+    ref_digest=$(read_project_data_manifest "${project_path}/data.env" KDE_DATA_REF)
+    [[ "${ref_digest}" == *@sha256:* ]] && ref_digest=${ref_digest##*@} || ref_digest=""
+
+    echo "${proj} 的本機存檔（$(get_project_data_dir "${proj}")，由新到舊）："
+    printf '  %-24s %-26s %10s  %s\n' "TAG" "建立時間" "大小" "備註"
+    for ((i = ${#DATA_INDEX_TAGS[@]} - 1; i >= 0; i--)); do
+        tag=${DATA_INDEX_TAGS[i]}
+        notes=""
+        if [[ $(is_project_data_pushed "${proj}" "${tag}") == "true" ]]; then
+            notes+="已推送 "
+        fi
+        if [[ $(is_project_data_kept "${proj}" "${tag}") == "true" ]]; then
+            notes+="長期保留 "
+        fi
+        if [[ -n "${ref_digest}" && "${DATA_INDEX_DIGEST[${tag}]}" == "${ref_digest}" ]]; then
+            notes+="← data.env 目前引用"
+        fi
+        printf '  %-24s %-26s %10s  %s\n' "${tag}" "${DATA_INDEX_CREATED[${tag}]:-?}" \
+            "$(format_project_data_size "${DATA_INDEX_SIZE[${tag}]:-0}")" "${notes}"
+    done
+    return 0
+}
+
+list_project_data_remote() {
+    local proj=$1 repository out
+    repository=$(get_project_data_repository "${proj}") || return 1
+    prepare_project_data_registry_opts
+    if ! out=$(run_project_data_oras "${KDE_PATH}" "${KDE_PATH}" registry repo tags "${repository}" 2>&1); then
+        if grep -qiE 'not found|name unknown|NAME_UNKNOWN' <<< "${out}"; then
+            echo "${repository} 上沒有存檔"
+            return 0
+        fi
+        echo "${out}" >&2
+        echo "❌ 無法列出 ${repository} 上的 tag" >&2
+        return 1
+    fi
+    if [[ -z "${out//[[:space:]]/}" ]]; then
+        echo "${repository} 上沒有存檔"
+        return 0
+    fi
+    echo "${repository} 上的存檔："
+    printf '%s\n' "${out}" | sed '/^[[:space:]]*$/d; s/^/  /'
+}

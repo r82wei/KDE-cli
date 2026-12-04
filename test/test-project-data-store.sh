@@ -191,6 +191,52 @@ delete_project_data p1 s6 >/dev/null 2>&1; RC=$?
 check "另一個 tag 指向同一個 manifest → 拒絕" test ${RC} -eq 1
 check "兩個 tag 都還在" test "$(tags)" == "s1 s2 s3 s4 s5 s6 s7"
 
+echo "--- list（本機）---"
+reset_fake
+DATA_REMOTE=false
+OUT=$(list_project_data p1)
+check "沒有存檔 → 印「沒有存檔」" grep -q "沒有存檔" <<< "${OUT}"
+add_six
+mark_project_data_pushed p1 s2 "reg/x@$(awk -F'\t' '$1=="s2"{print $2}' "${FAKE_TAGS}")"
+mark_project_data_kept p1 s1
+printf 'KDE_DATA_REF=reg/x@%s\n' "$(awk -F'\t' '$1=="s2"{print $2}' "${FAKE_TAGS}")" > "${ENVIROMENTS_PATH}/dev/namespaces/p1/data.env"
+OUT=$(list_project_data p1); RC=$?
+check "回傳 0" test ${RC} -eq 0
+check "由新到舊" test "$(grep -oE '^  s[0-9]' <<< "${OUT}" | tr -d ' ' | paste -sd' ' -)" == "s6 s5 s4 s3 s2 s1"
+check "標示已推送" grep -qE "^  s2 .*已推送" <<< "${OUT}"
+check "標示長期保留" grep -qE "^  s1 .*長期保留" <<< "${OUT}"
+check "標示 data.env 目前引用的那份" grep -qE "^  s2 .*data.env 目前引用" <<< "${OUT}"
+check "其他份沒有標示 data.env" test "$(grep -c 'data.env 目前引用' <<< "${OUT}")" -eq 1
+check "顯示建立時間" grep -qE "^  s6 +2026-12-06T10:00:00\+08:00" <<< "${OUT}"
+rm -f "${ENVIROMENTS_PATH}/dev/namespaces/p1/data.env"
+
+echo "--- list --remote ---"
+DATA_REMOTE=true
+KDE_DATA_REPOSITORY=""
+list_project_data p1 >/dev/null 2>&1; RC=$?
+check "沒有 KDE_DATA_REPOSITORY → 回傳 1" test ${RC} -eq 1
+KDE_DATA_REPOSITORY=reg.example.com/kde
+docker() {
+    echo "$*" >> "${DOCKER_LOG}"
+    case "${STUB_REMOTE}" in
+        missing) echo "Error: repository not found: NAME_UNKNOWN" >&2; return 1 ;;
+        fail) echo "Error: unauthorized" >&2; return 1 ;;
+        *) printf 'v1\nv2\n' ;;
+    esac
+}
+STUB_REMOTE=ok; : > "${DOCKER_LOG}"
+OUT=$(list_project_data p1); RC=$?
+check "列出 registry 上的 tag" test ${RC} -eq 0 -a "$(grep -c '^  v' <<< "${OUT}")" -eq 2
+check "用 oras repo tags 查詢 <repository>/<env>/<proj>" grep -q "repo tags reg.example.com/kde/dev/p1" "${DOCKER_LOG}"
+STUB_REMOTE=missing
+OUT=$(list_project_data p1); RC=$?
+check "repository 不存在 → 沒有存檔，回傳 0" test ${RC} -eq 0
+check "repository 不存在 → 印「沒有存檔」" grep -q "沒有存檔" <<< "${OUT}"
+STUB_REMOTE=fail
+list_project_data p1 >/dev/null 2>&1; RC=$?
+check "其他錯誤 → 回傳 1" test ${RC} -eq 1
+DATA_REMOTE=false
+
 echo ""
 echo "===== 結果：${PASSED_TESTS}/${TOTAL_TESTS} 通過 ====="
 if [[ ${FAILED_TESTS} -gt 0 ]]; then
