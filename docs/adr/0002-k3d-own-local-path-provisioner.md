@@ -72,7 +72,7 @@ provisioner 的 manifest 建議放進 repo 並固定版本，不在初始化時�
 
 - k3d 重啟後仍能正常建立 PVC
 - 刪除 PVC 不刪資料這件事有明確保障，不依賴碰巧的行為
-- kind 與 k3d 行為一致，ADR-0001 的系統快照對兩者採用同一套假設
+- kind 與 k3d 行為一致，ADR-0001 的 data 存檔（`kde proj data`）對兩者採用同一套假設
 
 **負面與遷移**
 
