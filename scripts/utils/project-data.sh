@@ -191,3 +191,60 @@ parse_project_data_args() {
 
     return 0
 }
+
+# ---------------------------------------------------------------------------
+# 前置檢查與路徑
+# ---------------------------------------------------------------------------
+
+# 只支援 kind / k3d：PVC 目錄要在 workspace 的專案目錄底下才帶得走
+exit_if_project_data_unsupported() {
+    if [[ "${ENV_TYPE}" == "kind" || "${ENV_TYPE}" == "k3d" ]]; then
+        return 0
+    fi
+    echo "❌ kde proj data 只支援 kind 與 k3d 環境（目前環境 ${CUR_ENV} 的 ENV_TYPE=${ENV_TYPE:-未設定}）" >&2
+    echo "   外部 K8s 的 PVC 不在 workspace 的專案目錄裡，kde 沒辦法打包它們" >&2
+    return 1
+}
+
+# 本機存放位置：.kde-data/<env>/<proj>
+get_project_data_dir() {
+    echo "${KDE_PATH}/.kde-data/${CUR_ENV}/$1"
+}
+
+# 本機的 OCI layout（所有存檔共用一個，沒有變動的 PVC layer 只存一份）
+get_project_data_layout() {
+    echo "$(get_project_data_dir "$1")/layout"
+}
+
+# registry 上的 repository：${KDE_DATA_REPOSITORY}/<env>/<proj>
+get_project_data_repository() {
+    local base=${KDE_DATA_REPOSITORY%/}
+    while [[ "${base}" == */ ]]; do
+        base=${base%/}
+    done
+    if [[ -z "${base}" ]]; then
+        echo "❌ 沒有設定 KDE_DATA_REPOSITORY，不知道要推到哪個 registry" >&2
+        echo "   請在 kde.env（整個 workspace 共用）或專案的 project.env 加上，例如：" >&2
+        echo "   KDE_DATA_REPOSITORY=registry.example.com/kde-data" >&2
+        return 1
+    fi
+    echo "${base}/${CUR_ENV}/$1"
+}
+
+# workspace 是 git repo 時，.kde-data/ 必須被 ignore。
+# 存檔可能含客戶資料，被 commit 就會跟著 workspace 散布給所有能 clone 的人。
+exit_if_project_data_not_ignored() {
+    if [[ "$(git -C "${KDE_PATH}" rev-parse --is-inside-work-tree 2>/dev/null)" != "true" ]]; then
+        return 0
+    fi
+    if git -C "${KDE_PATH}" check-ignore -q .kde-data 2>/dev/null; then
+        return 0
+    fi
+    echo "❌ workspace 的 .gitignore 沒有排除 .kde-data/" >&2
+    echo "   存檔放在 .kde-data/，內容是 PVC 的資料（可能含客戶資料），" >&2
+    echo "   沒有排除就可能被 commit 進團隊共用的 workspace repo。" >&2
+    echo "   請在 ${KDE_PATH}/.gitignore 加上這一行後再執行：" >&2
+    echo "" >&2
+    echo "   /.kde-data" >&2
+    return 1
+}
