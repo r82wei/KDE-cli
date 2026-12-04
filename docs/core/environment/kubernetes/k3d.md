@@ -20,7 +20,9 @@
     - 自動配置 `local-path` StorageClass（預設）
     - 支援 PersistentVolume 和 PersistentVolumeClaim
     - **PVC 自動掛載專案資料夾**：建立 PVC 時會自動掛載到專案資料夾下與 PVC 同名的目錄
-    - Volume 資料夾管理（`environments/<env_name>/volumes/`）
+    - **刪除 PVC 不刪資料**：PV 物件會一併刪除（`reclaimPolicy: Delete`），主機上的資料目錄保留
+    - 停用 k3s 內建的 local-storage，改由 kde 安裝固定版本的 local-path-provisioner，設定與 Kind 一致（見[儲存設定](#儲存設定local-path-provisioner)）
+    - Volume 資料夾管理（`environments/<env_name>/namespaces/`）
 - **映像管理**
     - 支援 `kde load-image` 直接載入本地 Docker 映像到 K3D 集群
     - 無需推送到遠端 Registry，加速開發流程
@@ -34,7 +36,7 @@
     - 使用環境變數替換（`envsubst`）提高配置靈活性
 - **預設服務自動安裝**
     - 自動安裝 Ingress Nginx Controller
-    - 自動配置 local-path-provisioner
+    - 自動安裝 local-path-provisioner（`local-path-storage` namespace）
     - 自動設定 PKI 憑證
 - **環境初始化腳本**
     - 支援 `init.sh` 自動執行環境初始化任務
@@ -80,10 +82,14 @@ kde start <env_name> k3d [config_path]
 4. 詢問 API Server 和 Ingress 端口配置
 5. 生成或使用自訂的 `k3d-config.yaml`
 6. 建立 Docker 網路
-7. 啟動 K3D 集群（極快速度）
-8. 安裝預設服務（Ingress Nginx、local-path StorageClass）
-9. 配置 kubeconfig
-10. 執行環境初始化腳本（如果 `init.sh` 存在）
+7. 啟動 K3D 集群（極快速度，k3s 以 `--disable=local-storage` 啟動）
+8. 配置 kubeconfig
+9. 確認 k3s 內建的 local-storage 已停用（仍啟用時中止，見[自訂模板必須停用 local-storage](#自訂模板必須停用-local-storage)）
+10. 安裝預設服務（local-path-provisioner 與 `local-path` StorageClass、Ingress Nginx）
+11. 執行環境初始化腳本（如果 `init.sh` 存在）
+
+> `kde stop` 會**刪除** K3D 的節點容器，`kde start` 會依模板重新建立叢集並重新安裝預設服務。
+> 叢集內的物件（Deployment、PV 等）不會保留，PVC 的資料在主機的 `namespaces/` 目錄裡，重新部署後會再掛回去。
 
 ### 其他管理指令
 ```bash
@@ -187,11 +193,11 @@ kde remove ci-test-env
 
 ### 範例 3：使用自訂配置建立多 server K3D 環境
 
-準備自訂的 K3D 配置檔案：
+準備自訂的 K3D 配置檔案（`options.k3s.extraArgs` 的 `--disable=local-storage` 必須保留，見[自訂模板必須停用 local-storage](#自訂模板必須停用-local-storage)）：
 ```bash
 # 建立自訂配置檔案 my-k3d-config.yaml
 cat > my-k3d-config.yaml <<EOF
-apiVersion: k3d.io/v1alpha4
+apiVersion: k3d.io/v1alpha5
 kind: Simple
 metadata:
   name: \${ENV_NAME}
@@ -215,6 +221,12 @@ volumes:
   - volume: \${ENV_PATH}/pki/ca.key:/var/lib/rancher/k3s/server/tls/server-ca.key
     nodeFilters:
       - server:*
+options:
+  k3s:
+    extraArgs:
+      - arg: "--disable=local-storage"
+        nodeFilters:
+          - server:*
 EOF
 
 # 使用自訂配置建立高可用環境
@@ -264,23 +276,30 @@ kubectl apply -f deploy.yaml
 ```yaml
 volumes:
   - volume: ${ENV_PATH}/${VOLUMES_DIR}:/var/lib/rancher/k3s/storage
-    nodeFilters:
-      - server:*
+options:
+  k3s:
+    extraArgs:
+      - arg: "--disable=local-storage"   # 停用 k3s 內建的 local-storage
+        nodeFilters:
+          - server:*
 ```
-將宿主機的 `environments/<env_name>/volumes/` 掛載到 K3D server 容器內的 `/var/lib/rancher/k3s/storage`
+將宿主機的 `environments/<env_name>/namespaces/` 掛載到 K3D server 容器內的 `/var/lib/rancher/k3s/storage`，並停用 k3s 內建的 local-path-provisioner。
 
-2. **Local-Path-Provisioner 配置修改**：
-```bash
-# 設定 sharedFileSystemPath
-kubectl patch configmap local-path-config -n kube-system --type merge \
-  -p '{"data": {"config.json": "{\n  \"sharedFileSystemPath\": \"/var/lib/rancher/k3s/storage\"\n}"}}'
-
-# 修改 teardown 腳本，跳過資料刪除
-kubectl patch configmap local-path-config -n kube-system --type merge \
-  -p '{"data":{"teardown":"#!/bin/sh\nset -eu\necho \"[INFO] Skipping data deletion for ${VOL_DIR}\"\ntrue"}}'
+2. **kde 安裝的 local-path-provisioner**（`scripts/utils/environment/k3d-local-path-provisioner.yaml`，安裝在 `local-path-storage` namespace）：
+```yaml
+# ConfigMap local-path-config
+config.json: |-
+  {
+    "sharedFileSystemPath": "/var/lib/rancher/k3s/storage"
+  }
+teardown: |-
+  #!/bin/sh
+  set -eu
+  echo "[INFO] Skipping data deletion for ${VOL_DIR}"   # 刪除 PVC 不刪資料
+  true
 ```
 
-3. **自訂 StorageClass 配置**：
+3. **StorageClass 配置**（同一份 manifest）：
 ```yaml
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
@@ -291,10 +310,11 @@ metadata:
 provisioner: rancher.io/local-path
 parameters:
   archiveOnDelete: 'false'
-  pathPattern: "{{ .PVC.Namespace }}/{{ .PVC.Name }}"  # 關鍵配置
+  pathPattern: "{{ .PVC.Namespace }}/{{ .PVC.Name }}/"  # 關鍵配置
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 ```
+詳細說明見[儲存設定（local-path-provisioner）](#儲存設定local-path-provisioner)。
 
 **使用範例**：
 
@@ -303,7 +323,7 @@ volumeBindingMode: Immediate
 kde start test-env k3d
 
 # 在專案資料夾下建立 PVC 對應的目錄
-cd environments/test-env/volumes/myapp/
+cd environments/test-env/namespaces/myapp/
 mkdir my-pvc
 echo "Hello from host!" > my-pvc/test.txt
 
@@ -486,6 +506,80 @@ kubectl create deployment nginx --image=nginx:alpine
 kubectl expose deployment nginx --port=80
 ```
 
+## 儲存設定（local-path-provisioner）
+
+K3D 環境的 PVC 設定與 Kind 一致（決策與理由見 [ADR-0002](../../../adr/0002-k3d-own-local-path-provisioner.md)）：
+
+| 項目 | 設定 |
+|------|------|
+| provisioner | `rancher/local-path-provisioner:v0.0.38`，安裝在 `local-path-storage` namespace |
+| helper pod image | `busybox:1.38.0` |
+| manifest | `scripts/utils/environment/k3d-local-path-provisioner.yaml`（放在 kde 內，建立環境時不從網路下載） |
+| 資料根目錄 | 節點內 `/var/lib/rancher/k3s/storage` ＝ 主機 `environments/<env>/namespaces/` |
+| PVC 路徑 | `<namespace>/<pvc 名稱>` |
+| StorageClass | `local-path`（預設）、`reclaimPolicy: Delete`、`volumeBindingMode: Immediate` |
+| 刪除 PVC | PV 物件一併刪除，主機上的資料目錄**保留** |
+
+k3s 本身內建一套 local-path-provisioner（Addon `local-storage`，在 `kube-system`），但 k3s 每次啟動都會把它的設定還原成預設值：
+teardown 變回 `rm -rf`、資料根目錄變回 `nodePathMap`。主機重開機或 Docker 重啟後，節點容器會自動重新啟動，
+這時新的 PVC 會停在 `Pending`（`configuration error, no node was specified`）。
+因此 kde 以 `--disable=local-storage` 停用內建版本，自行安裝一份不受 k3s 管理的 provisioner。
+
+> 與 Kind 唯一的文字差異：`pathPattern` 結尾多一個 `/`。local-path-provisioner v0.0.33 起要求 `pathPattern`
+> 的結果以 `<namespace>/<pvc>/` 開頭，否則拒絕建立 PV；實際建立的目錄仍是 `<namespace>/<pvc>`，與 Kind 相同。
+
+### 自訂模板必須停用 local-storage
+
+使用自訂模板（`kde start <env> k3d <config>` 複製成的 `environments/<env>/k3d-config.template.yaml`）時，
+模板裡必須有下面這段，否則 `kde start` 會在建立叢集後中止、不安裝預設服務：
+
+```yaml
+options:
+  k3s:
+    extraArgs:
+      - arg: "--disable=local-storage"
+        nodeFilters:
+          - server:*
+```
+
+中止時的訊息：
+```
+❌ k3s 內建的 local-storage 仍然啟用，已中止安裝預設服務
+```
+
+kde 是在叢集建立後檢查 server 節點內是否有 k3s 內建的 `local-storage` manifest，所以不論用什麼方式停用都能正確判斷；
+不可以讓 k3s 內建與 kde 安裝的兩個 provisioner 同時存在。修正模板後重建叢集：
+
+```bash
+kde stop <env_name>    # 會刪除節點容器
+kde start <env_name>   # 依修正後的模板重新建立
+```
+
+### 從舊版 kde 升級：既有 K3D 環境的遷移
+
+`--disable=local-storage` 是建立叢集時的參數，舊版 kde 建立的 K3D 環境要**重建叢集**才會套用。
+`kde stop` 本來就會刪除 K3D 的節點容器，`kde start` 會依新的預設模板重建，所以升級 kde 後：
+
+```bash
+# 1. 使用自訂模板的環境，先在 environments/<env_name>/k3d-config.template.yaml 加上上一節的 options 區塊
+#    （使用預設模板的環境不需要這一步）
+
+# 2. 重建叢集
+kde restart <env_name>          # 等同 kde stop + kde start
+
+# 3. 重新部署專案
+kde proj deploy <project>
+```
+
+也可以用 `kde reset`，在「是否要保留 namespaces」時回答 `y`，再以 `kde start <env_name> k3d` 重新建立
+（`kde reset` 會刪除 `.env`，API server / Ingress port 要重新輸入）。
+
+不論哪種方式：
+- **PVC 資料保留**：資料在主機的 `environments/<env_name>/namespaces/<namespace>/<pvc>/`，重新部署後同名的 PVC 會掛回同一個目錄
+- **叢集內的物件不保留**：舊叢集的 Deployment、Secret、PV 等都會隨節點容器刪除，需要重新部署。舊版以 `Retain` 建立、
+  或已經是 `Released` 的 PV 也一起消失，不需要另外處理
+- 升級後若沒有重建，舊環境仍是舊的設定：主機或 Docker 重啟後，新的 PVC 可能停在 `Pending`（`no node was specified`）
+
 ## Best Practice（K3D 特有建議）
 
 共用的 Kubernetes 環境命名、工作流程與除錯建議已整理在 `docs/core/environment/kubernetes.md` 的「共通 Best Practice」章節，這裡只補充 K3D 環境特有或差異較大的部分：
@@ -496,6 +590,7 @@ kubectl expose deployment nginx --port=80
 - **自訂 k3d-config**
     - 每次 `kde start` 都會從模板重新渲染 `k3d-config.yaml`，模板中的 `${VAR}` 可引用 `kde.env`、`k8s.env`、`.env` 的變數；修改設定後重啟環境即生效。
     - 請勿直接修改生成的 `k3d-config.yaml`（啟動時會被模板覆蓋），要調整配置請修改 `k3d-config.template.yaml` 或環境變數檔。
+    - 自訂模板必須保留 `--disable=local-storage`，見[自訂模板必須停用 local-storage](#自訂模板必須停用-local-storage)。
 - **CI/CD 整合**
     - 在 CI pipeline 中使用 K3D 進行整合測試，可以將「建環境 → 測試 → 清理」控制在數分鐘內完成。
     - 測試完成後建議直接 `kde remove <env_name>` 釋放資源，避免留下長時間閒置的集群。

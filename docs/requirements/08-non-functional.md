@@ -94,7 +94,7 @@ AI agent 與 CI 沒有 TTY，也不能回答提問。它們需要的每個操作
 使用者的資料在升級與還原過程中不能遺失或損壞。
 
 - **證據**：備份一律在容器停止後進行（`openclaw.sh:973-981`、`1231-1234`）；升級前自動備份；備份有保留上限；
-  同一秒內的備份不互相覆蓋（`openclaw.sh:939-945`）；local-path 儲存在刪除 PVC 時不刪資料（`kind-install-default-services.sh`）。
+  同一秒內的備份不互相覆蓋（`openclaw.sh:939-945`）；local-path 儲存在刪除 PVC 時不刪資料（`kind-install-default-services.sh`、`k3d-local-path-provisioner.yaml`）。
 - 測試：`test/test-openclaw-backup.sh`
 
 ### NFR-11 冪等
