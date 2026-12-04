@@ -1222,3 +1222,307 @@ push_project_data() {
     echo "   請 commit 這個檔案：那個 workspace commit 就是能重現此系統的版本（環境 × code × data）"
     return 0
 }
+
+# ---------------------------------------------------------------------------
+# restore
+# ---------------------------------------------------------------------------
+
+# volume 名稱只允許 [A-Za-z0-9._-]，且不可為 . 或 ..：
+# manifest 可能來自 registry，不能讓它把檔案寫到專案目錄以外
+is_valid_data_volume_name() {
+    if [[ "$1" =~ ^[A-Za-z0-9._-]+$ && "$1" != "." && "$1" != ".." ]]; then
+        echo "true"
+    else
+        echo "false"
+    fi
+}
+
+# 從 registry 複製一份存檔進本機 layout。$1=proj $2=來源（repo@digest）$3=本機 tag
+pull_project_data() {
+    local proj=$1 src=$2 tag=$3 data_dir layout
+    data_dir=$(get_project_data_dir "${proj}")
+    layout=$(get_project_data_layout "${proj}")
+    mkdir -p "${data_dir}"
+    prepare_project_data_registry_opts
+    echo "↓ 從 registry 拉取 ${src} ..." >&2
+    run_project_data_oras "${data_dir}" "${data_dir}" registry cp "${src}" --to-oci-layout "${layout}:${tag}" >&2
+}
+
+# 決定要還原哪一份，必要時從 registry 拉進本機 layout，最後 echo 本機 layout 中的 tag。
+# 訊息一律印到 stderr，stdout 只有 tag。
+#   DATA_REF 為空      → 讀 data.env 的 KDE_DATA_REF（repository@digest）
+#   DATA_REF 不含 /    → 本機的 tag
+#   DATA_REF 含 /      → registry 上的 reference（repo:tag 或 repo@sha256:...）
+# registry 上的存檔先以 digest 找本機，本機沒有才拉（ADR-0001 決策 16）。
+resolve_project_data_source() {
+    local proj=$1 ref=${DATA_REF} project_path want="" repo="" pull_tag="" t
+    project_path="${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${proj}"
+    load_project_data_index "${proj}" || return 1
+
+    if [[ -z "${ref}" ]]; then
+        ref=$(read_project_data_manifest "${project_path}/data.env" KDE_DATA_REF)
+        if [[ -z "${ref}" ]]; then
+            echo "❌ 沒有指定要還原哪一份，${project_path}/data.env 也沒有 KDE_DATA_REF" >&2
+            echo "   請指定本機的 tag（kde proj data ${proj} list）或 registry 上的 reference" >&2
+            return 1
+        fi
+        if [[ "${ref}" != */*@sha256:* ]]; then
+            echo "❌ data.env 的 KDE_DATA_REF 不是 <repository>@sha256:<digest> 的形式：${ref}" >&2
+            return 1
+        fi
+        pull_tag=$(read_project_data_manifest "${project_path}/data.env" KDE_DATA_TAG)
+        echo "依 data.env 還原：${ref}" >&2
+    fi
+
+    # 本機的 tag
+    if [[ "${ref}" != */* ]]; then
+        if [[ $(is_valid_data_tag "${ref}") != "true" || -z "${DATA_INDEX_DIGEST[${ref}]}" ]]; then
+            echo "❌ 本機沒有 tag 為 ${ref} 的存檔（可用 kde proj data ${proj} list 查看）" >&2
+            return 1
+        fi
+        echo "${ref}"
+        return 0
+    fi
+
+    # registry 上的 reference
+    if [[ "${ref}" == *@* ]]; then
+        repo=${ref%@*}
+        want=${ref##*@}
+        if [[ ! "${want}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "❌ 無效的 digest：${want}" >&2
+            return 1
+        fi
+    else
+        local last=${ref##*/}
+        if [[ "${last}" != *:* ]]; then
+            echo "❌ registry reference 需要帶 :<tag> 或 @sha256:<digest>：${ref}" >&2
+            return 1
+        fi
+        repo=${ref%:*}
+        [[ -n "${pull_tag}" ]] || pull_tag=${last##*:}
+        prepare_project_data_registry_opts
+        if ! want=$(run_project_data_oras "${KDE_PATH}" "${KDE_PATH}" registry resolve "${ref}" 2>/dev/null) \
+            || [[ ! "${want}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "❌ 無法在 registry 上找到 ${ref}" >&2
+            return 1
+        fi
+    fi
+
+    for t in "${DATA_INDEX_TAGS[@]}"; do
+        if [[ "${DATA_INDEX_DIGEST[${t}]}" == "${want}" ]]; then
+            echo "本機已有這份存檔（tag：${t}），不需要連 registry" >&2
+            echo "${t}"
+            return 0
+        fi
+    done
+
+    # 本機的 tag 名稱：沿用 registry 上的 tag；已被本機另一份存檔使用（或不合法）時加上 digest 前綴
+    if [[ -z "${pull_tag}" || $(is_valid_data_tag "${pull_tag}") != "true" ]]; then
+        pull_tag="pulled-${want:7:12}"
+    elif [[ -n "${DATA_INDEX_DIGEST[${pull_tag}]}" ]]; then
+        pull_tag="${pull_tag:0:100}-${want:7:12}"
+    fi
+    if [[ -n "${DATA_INDEX_DIGEST[${pull_tag}]}" ]]; then
+        echo "❌ 本機已經有 tag 為 ${pull_tag} 的另一份存檔，無法放入拉取的存檔" >&2
+        return 1
+    fi
+
+    if ! pull_project_data "${proj}" "${repo}@${want}" "${pull_tag}"; then
+        echo "❌ 從 registry 拉取 ${repo}@${want} 失敗" >&2
+        return 1
+    fi
+    load_project_data_index "${proj}" || return 1
+    if [[ "${DATA_INDEX_DIGEST[${pull_tag}]}" != "${want}" ]]; then
+        echo "❌ 拉到的存檔 digest（${DATA_INDEX_DIGEST[${pull_tag}]:-無}）與要求的（${want}）不同" >&2
+        return 1
+    fi
+    echo "${pull_tag}"
+}
+
+# 目錄是否為「空的或不存在」。讀不到內容（權限不足）時當成非空：寧可要求 -f，也不要蓋掉資料
+is_project_data_target_empty() {
+    local dir=$1 first
+    if [[ -L "${dir}" ]]; then
+        echo "false"
+        return 0
+    fi
+    if [[ ! -e "${dir}" ]]; then
+        echo "true"
+        return 0
+    fi
+    if [[ ! -d "${dir}" ]]; then
+        echo "false"
+        return 0
+    fi
+    if ! first=$(find "${dir}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null); then
+        echo "false"
+        return 0
+    fi
+    if [[ -z "${first}" ]]; then
+        echo "true"
+    else
+        echo "false"
+    fi
+}
+
+# 在 KDE_DATA_TAR_IMAGE 容器內以 root 解包一個 volume 到專案目錄。
+# 解包前先確認 tar 裡每個成員都在 <volume>/ 底下、沒有 ..：存檔可能來自 registry。
+# 容器只掛載專案目錄與那個 blob，即使檢查有漏洞，也碰不到專案目錄以外的東西。
+unpack_project_data_volume() {
+    local project_path=$1 volume=$2 blob=$3
+    # shellcheck disable=SC2016
+    docker run --rm --name "${PROJECT_DATA_CONTAINER_PREFIX}-unpack-$$-${RANDOM}" \
+        --user 0:0 --network none \
+        -v "${project_path}:${project_path}" \
+        -v "${blob}:${blob}:ro" \
+        --entrypoint bash "${KDE_DATA_TAR_IMAGE}" -c '
+            set -o pipefail
+            if ! tar -tzf "$2" | awk -v p="$1" '"'"'
+                    { n = $0; sub(/^\.\//, "", n) }
+                    n != p && n != p "/" && index(n, p "/") != 1 { bad = 1 }
+                    n ~ /(^|\/)\.\.(\/|$)/ { bad = 1 }
+                    END { exit bad }'"'"'; then
+                echo "❌ 存檔裡的 $1 含有不在 $1/ 底下的路徑，拒絕解包" >&2
+                exit 1
+            fi
+            tar --numeric-owner -xpzf "$2" -C "$3"' _ "${volume}" "${blob}" "${project_path}" \
+        </dev/null
+}
+
+# 還原的完整流程，回傳 0/1
+restore_project_data() {
+    local proj=$1 project_path tag manifest value
+    project_path="${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${proj}"
+
+    exit_if_project_data_unsupported || return 1
+    if [[ ! -f "${project_path}/project.env" ]]; then
+        echo "❌ ${project_path}/project.env 不存在：還原前 workspace 裡要先有這個專案的定義（clone workspace）" >&2
+        return 1
+    fi
+    # 一律檢查，-f 不略過：還原會覆蓋 data，是破壞性的操作
+    exit_if_project_deployed "${proj}" || return 1
+
+    tag=$(resolve_project_data_source "${proj}") || return 1
+    load_project_data_index "${proj}" || return 1
+    manifest=${DATA_INDEX_MANIFEST[${tag}]}
+    if [[ -z "${manifest}" || ! -f "${manifest}" ]]; then
+        echo "❌ ${tag} 不是 kde proj data 的存檔（找不到 ${PROJECT_DATA_MANIFEST_NAME}）" >&2
+        return 1
+    fi
+
+    # ---- 檢查 manifest ----
+    value=$(read_project_data_manifest "${manifest}" KDE_DATA_FORMAT)
+    if [[ "${value}" != "1" ]]; then
+        echo "❌ 不支援的存檔格式：KDE_DATA_FORMAT=${value:-（空）}，這個版本的 kde 只認得 1" >&2
+        return 1
+    fi
+    value=$(read_project_data_manifest "${manifest}" KDE_DATA_PROJECT)
+    if [[ "${value}" != "${proj}" ]]; then
+        echo "❌ 這份存檔屬於專案 ${value:-（空）}，不是 ${proj}" >&2
+        return 1
+    fi
+    value=$(read_project_data_manifest "${manifest}" KDE_DATA_ENV)
+    if [[ "${value}" != "${CUR_ENV}" ]]; then
+        echo "⚠️  這份存檔來自環境 ${value:-（空）}，目前的環境是 ${CUR_ENV}"
+    fi
+    value=$(read_project_data_manifest "${manifest}" KDE_DATA_WORKSPACE_COMMIT)
+    local head=""
+    head=$(git -C "${KDE_PATH}" rev-parse -q --verify HEAD 2>/dev/null) || head=""
+    if [[ -n "${value}" && "${value}" != "${head}" ]]; then
+        echo "⚠️  workspace 的 commit 與存檔時不同，環境定義可能不一致："
+        echo "     存檔時：${value}"
+        echo "     目前：  ${head:-（沒有 commit）}"
+    fi
+    local -a repos=() commits=()
+    IFS=',' read -r -a repos <<< "$(read_project_data_manifest "${manifest}" KDE_DATA_CODE_REPOS)"
+    IFS=',' read -r -a commits <<< "$(read_project_data_manifest "${manifest}" KDE_DATA_CODE_COMMIT)"
+    local i repo commit
+    for i in "${!repos[@]}"; do
+        repo=${repos[i]}
+        commit=${commits[i]:-}
+        [[ -n "${commit}" && $(is_valid_data_volume_name "${repo}") == "true" ]] || continue
+        if [[ ! -e "${project_path}/${repo}/.git" ]]; then
+            echo "⚠️  code repo ${repo} 不存在；存檔時的 commit 是 ${commit}（可用 kde proj pull ${proj} 取得 repo）"
+            continue
+        fi
+        head=$(project_data_git "${project_path}/${repo}" rev-parse -q --verify HEAD 2>/dev/null) || head=""
+        if [[ "${head}" != "${commit}" ]]; then
+            echo "⚠️  code repo ${repo} 的 commit 與存檔時不同，data 可能與 code 對不上："
+            echo "     存檔時：${commit}"
+            echo "     目前：  ${head:-（沒有 commit）}"
+            echo "     需要時執行：git -C ${project_path}/${repo} checkout ${commit}"
+        fi
+    done
+
+    # ---- 檢查 volume ----
+    local -a volumes=() blobs=() conflicts=()
+    local vol title digest size line blob
+    IFS=',' read -r -a volumes <<< "$(read_project_data_manifest "${manifest}" KDE_DATA_PVCS)"
+    if [[ ${#volumes[@]} -eq 0 ]]; then
+        echo "❌ 存檔裡沒有任何 volume" >&2
+        return 1
+    fi
+    for vol in "${volumes[@]}"; do
+        if [[ $(is_valid_data_volume_name "${vol}") != "true" ]]; then
+            echo "❌ 存檔裡的 volume 名稱不合法：${vol}" >&2
+            return 1
+        fi
+        blob=""
+        while IFS=$'\t' read -r title digest size; do
+            if [[ "${title}" == "${vol}.tar.gz" ]]; then
+                blob="$(get_project_data_layout "${proj}")/blobs/${digest%%:*}/${digest#*:}"
+            fi
+        done <<< "${DATA_INDEX_LAYERS[${tag}]}"
+        if [[ -z "${blob}" || ! -f "${blob}" ]]; then
+            echo "❌ 存檔裡缺少 ${vol}.tar.gz" >&2
+            return 1
+        fi
+        blobs+=("${blob}")
+        if [[ $(is_project_data_target_empty "${project_path}/${vol}") != "true" ]]; then
+            conflicts+=("${vol}")
+        fi
+    done
+
+    # 在動任何一個目錄之前先全部檢查完，避免還原到一半
+    if [[ ${#conflicts[@]} -gt 0 && "${DATA_FORCE}" != "true" ]]; then
+        echo "❌ 下列目錄不是空的，還原會覆蓋它們：" >&2
+        for vol in "${conflicts[@]}"; do
+            echo "     ${project_path}/${vol}" >&2
+        done
+        echo "   要繼續請帶 -f（舊目錄會改名為 <目錄>.bak-<時間戳>，不會刪除）" >&2
+        return 1
+    fi
+    local ts backup n
+    ts=$(date +%Y%m%d-%H%M%S)
+    for vol in "${conflicts[@]}"; do
+        backup="${project_path}/${vol}.bak-${ts}"
+        n=2
+        while [[ -e "${backup}" ]]; do
+            backup="${project_path}/${vol}.bak-${ts}-${n}"
+            n=$((n + 1))
+        done
+        if ! mv "${project_path}/${vol}" "${backup}"; then
+            echo "❌ 無法把 ${project_path}/${vol} 改名為 ${backup}" >&2
+            return 1
+        fi
+        echo "已把舊的 ${vol} 改名為 $(basename "${backup}")"
+    done
+
+    # ---- 解包 ----
+    for i in "${!volumes[@]}"; do
+        vol=${volumes[i]}
+        echo "↓ 還原 ${vol} ..."
+        if ! unpack_project_data_volume "${project_path}" "${vol}" "${blobs[i]}"; then
+            echo "❌ 還原 ${vol} 失敗" >&2
+            return 1
+        fi
+    done
+
+    echo "✅ 已還原 ${tag}：${volumes[*]}"
+    echo "   下一步：kde proj deploy ${proj}"
+    echo "   若部署後 PVC 卡在 Pending、或資料沒有出現，可能是 PV 綁定的問題（ADR-0001 未決事項 1，尚未實測）"
+    if [[ "${ENV_TYPE}" == "k3d" ]]; then
+        echo "   k3d 另見 ADR-0002：環境重啟過後可能無法建立新的 PVC"
+    fi
+    return 0
+}
