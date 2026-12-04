@@ -988,3 +988,173 @@ save_project_data() {
     fi
     return 0
 }
+
+# ---------------------------------------------------------------------------
+# 本機存放與保留規則
+#
+# .kde-data/<env>/<proj>/
+# ├── layout/   OCI layout（oci-layout、index.json、blobs/），所有存檔共用
+# ├── kept      長期保留的 tag，一行一個
+# └── pushed    已推送的存檔，一行一筆：<tag><TAB><repository>@<digest>
+#
+# kept、pushed 是 kde 自己的記錄，不放進 layout 目錄，避免干擾 ORAS。
+# ---------------------------------------------------------------------------
+
+# 本機的 tag，由舊到新
+get_project_data_tags() {
+    load_project_data_index "$1" || return 1
+    [[ ${#DATA_INDEX_TAGS[@]} -gt 0 ]] && printf '%s\n' "${DATA_INDEX_TAGS[@]}"
+    return 0
+}
+
+is_project_data_kept() {
+    local file
+    file="$(get_project_data_dir "$1")/kept"
+    if [[ -f "${file}" ]] && grep -qxF -- "$2" "${file}"; then
+        echo "true"
+    else
+        echo "false"
+    fi
+}
+
+# 已推送的 reference（<repository>@<digest>），沒推送過回傳空字串
+get_project_data_pushed_ref() {
+    local file tag ref
+    file="$(get_project_data_dir "$1")/pushed"
+    [[ -f "${file}" ]] || return 0
+    while IFS=$'\t' read -r tag ref; do
+        if [[ "${tag}" == "$2" ]]; then
+            echo "${ref}"
+            return 0
+        fi
+    done < "${file}"
+}
+
+is_project_data_pushed() {
+    if [[ -n "$(get_project_data_pushed_ref "$1" "$2")" ]]; then
+        echo "true"
+    else
+        echo "false"
+    fi
+}
+
+mark_project_data_kept() {
+    local dir
+    dir=$(get_project_data_dir "$1")
+    mkdir -p "${dir}"
+    if [[ $(is_project_data_kept "$1" "$2") != "true" ]]; then
+        echo "$2" >> "${dir}/kept"
+    fi
+}
+
+# 同一個 tag 再推一次（例如推到另一個 registry）時，以最新的一筆為準
+mark_project_data_pushed() {
+    local dir file
+    dir=$(get_project_data_dir "$1")
+    file="${dir}/pushed"
+    mkdir -p "${dir}"
+    remove_project_data_record "${file}" "$2"
+    printf '%s\t%s\n' "$2" "$3" >> "${file}"
+}
+
+# 從記錄檔移除第一欄等於 $2 的行
+remove_project_data_record() {
+    local file=$1 tag=$2
+    [[ -f "${file}" ]] || return 0
+    awk -F'\t' -v t="${tag}" '$1 != t' "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
+}
+
+# bytes 轉成人看得懂的大小
+format_project_data_size() {
+    numfmt --to=iec --suffix=B "$1" 2>/dev/null || echo "$1 bytes"
+}
+
+# 從本機 layout 移除一份存檔。
+#
+# 多份存檔共用 layer：刪除時只能刪掉沒有被其他任何 manifest 引用的 blob，刪錯會讓其他存檔無法還原。
+# ORAS v1.4.0 的 oras manifest delete --oci-layout 會從 index.json 移除該 manifest，
+# 並回收不再被任何 manifest 引用的 blob（由 test/test-project-data-integration.sh 驗證）。
+# 它是以 digest 刪除，所以先確認沒有別的 tag 指向同一個 manifest，否則那個 tag 會一起消失。
+delete_project_data() {
+    local proj=$1 tag=$2 layout dir digest other
+    layout=$(get_project_data_layout "${proj}")
+    dir=$(get_project_data_dir "${proj}")
+    load_project_data_index "${proj}" || return 1
+    digest=${DATA_INDEX_DIGEST[${tag}]}
+    if [[ -z "${digest}" ]]; then
+        echo "❌ 本機沒有 tag 為 ${tag} 的存檔" >&2
+        return 1
+    fi
+    for other in "${DATA_INDEX_TAGS[@]}"; do
+        if [[ "${other}" != "${tag}" && "${DATA_INDEX_DIGEST[${other}]}" == "${digest}" ]]; then
+            echo "❌ ${tag} 與 ${other} 是同一份存檔（相同的 digest），刪除會一起刪掉 ${other}，已略過" >&2
+            return 1
+        fi
+    done
+    if ! run_project_data_oras "${layout}" "${layout}" local manifest delete --oci-layout --force "${layout}:${tag}" >/dev/null; then
+        echo "❌ 刪除本機存檔 ${tag} 失敗" >&2
+        return 1
+    fi
+    remove_project_data_record "${dir}/kept" "${tag}"
+    remove_project_data_record "${dir}/pushed" "${tag}"
+    return 0
+}
+
+# 本機保留規則（ADR-0001 決策 14）：沒有標記長期保留的存檔超過 KDE_DATA_KEEP 份時，
+# 由舊到新逐一詢問，直到不超過上限。保留的標記為長期保留，之後不算進份數、也不再詢問。
+# 非互動環境無法詢問，一律不刪，只印警告。
+prune_project_data() {
+    local proj=$1 keep tag answer count=0 over
+    keep=${KDE_DATA_KEEP:-${PROJECT_DATA_KEEP_DEFAULT}}
+    if [[ ! "${keep}" =~ ^[0-9]+$ ]]; then
+        echo "⚠️  KDE_DATA_KEEP=${keep} 不是數字，改用預設值 ${PROJECT_DATA_KEEP_DEFAULT}" >&2
+        keep=${PROJECT_DATA_KEEP_DEFAULT}
+    fi
+    load_project_data_index "${proj}" || return 1
+
+    local -a candidates=()
+    for tag in "${DATA_INDEX_TAGS[@]}"; do
+        if [[ $(is_project_data_kept "${proj}" "${tag}") != "true" ]]; then
+            candidates+=("${tag}")
+        fi
+    done
+    count=${#candidates[@]}
+    if [[ ${count} -le ${keep} ]]; then
+        return 0
+    fi
+    over=$((count - keep))
+
+    if [[ $(is_project_data_tty) != "true" ]]; then
+        echo "⚠️  ${proj} 在本機有 ${count} 份存檔（不含長期保留），超過上限 ${keep} 份 ${over} 份；非互動環境不會刪除"
+        echo "   要清理請在終端機執行一次 kde proj data ${proj} save（會逐一詢問），或調高 KDE_DATA_KEEP"
+        echo "   本機存檔位於 $(get_project_data_dir "${proj}")"
+        return 0
+    fi
+
+    echo ""
+    echo "${proj} 在本機有 ${count} 份存檔（不含長期保留），超過上限 ${keep} 份。由舊到新逐一確認："
+    local i
+    for ((i = 0; i < count && over > 0; i++)); do
+        tag=${candidates[i]}
+        echo ""
+        echo "  ${tag}  建立於 ${DATA_INDEX_CREATED[${tag}]:-?}  $(format_project_data_size "${DATA_INDEX_SIZE[${tag}]:-0}")"
+        if [[ $(is_project_data_pushed "${proj}" "${tag}") == "true" ]]; then
+            echo "  已推送到 $(get_project_data_pushed_ref "${proj}" "${tag}")，刪除本機副本後仍可從 registry 取回"
+        else
+            echo "  沒有推送到 registry，刪除後無法取回"
+        fi
+        echo -n "  刪除這份本機存檔？（y=刪除，N=保留並標記為長期保留，之後不再詢問）(y/N) "
+        answer=""
+        read -r answer || true
+        if [[ "${answer}" == "y" || "${answer}" == "Y" ]]; then
+            if delete_project_data "${proj}" "${tag}"; then
+                echo "  已刪除 ${tag}"
+            fi
+        else
+            mark_project_data_kept "${proj}" "${tag}"
+            echo "  已標記 ${tag} 為長期保留"
+        fi
+        over=$((over - 1))
+    done
+    return 0
+}
