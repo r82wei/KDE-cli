@@ -12,6 +12,29 @@ export KDE_DOCS_PATH=${KDE_CLI_PATH}/docs
 export KDE_TEMPLATES_PATH=${KDE_CLI_PATH}/templates
 # 設定 KDE scripts 路徑
 export KDE_SCRIPTS_PATH=${KDE_CLI_PATH}/scripts
+
+# 子命令內部要再呼叫 kde 時，一律用這個函式，不要直接寫 kde。
+#
+# 直接寫 kde 會執行 PATH 上的那一份，也就是 /usr/local/bin/kde 這個已安裝的版本，
+# 不一定是現在正在跑的這一份：在 repo 裡用 bash kde.sh 開發或測試時，restart/reset
+# 會悄悄改用舊版程式重建叢集。帶 -C 是為了讓子程序固定在同一個 workspace，
+# 不依賴 $PWD 重新推導。
+run_kde() {
+    bash "${KDE_CLI_PATH}/kde.sh" -C "${KDE_PATH}" "$@"
+}
+
+# 把 kde-cli 的文件複製到 workspace 的 docs/kde-cli，已存在的會整個換掉。
+#
+# 不能直接 cp -r docs <workspace>/docs/kde-cli：
+#   - <workspace>/docs/ 不存在時 cp 會失敗（全新目錄執行 kde init 就是這樣）
+#   - 目標已存在時 cp 會複製成 docs/kde-cli/docs/ 巢狀目錄，而不是覆蓋
+# 所以先刪掉目標、建好上層目錄，再複製。呼叫端負責決定要不要覆蓋。
+copy_kde_docs() {
+    rm -rf "${KDE_DOCS_TARGET_PATH}"
+    mkdir -p "$(dirname "${KDE_DOCS_TARGET_PATH}")"
+    cp -r "${KDE_DOCS_PATH}" "${KDE_DOCS_TARGET_PATH}"
+}
+
 # 解析全域旗標。目前只有 -C/--workspace，且一律要寫在子命令之前
 # （kde -C <path> <command> ...）。
 #
@@ -99,7 +122,7 @@ show_help() {
     echo "                                                      (亦可用環境變數 KDE_PATH；-C 優先)"
     echo ""
     echo "command:"
-    echo "  init                                                初始化 kde 環境"
+    echo "  init                                                初始化 kde workspace (不是 git repo 時會執行 git init，不建立 commit)"
     echo "  docs                                                建立 kde-cli 文件"
     echo "  list, ls                                            列出 k8s 環境"
     echo "  start <env_name> [kind|k3d|k8s]                     建立/啟動 k8s 環境並且啟動 K9S (預設使用 kind，可使用參數 k3d 啟動 k3d，可使用參數 k8s 啟動外部 K8S)"
@@ -116,7 +139,7 @@ show_help() {
     echo "  headlamp [-p port]                                  進入 headlamp Dashboard"
     echo "  expose                                              將 service/pod port forward 到本地指定的 port"
     echo "  exec                                                進入 k8s node container 環境"
-    echo "  reset                                               重置 kde 環境，清除全部 environments 和 projects 資料夾"
+    echo "  reset [env_name] [-y] [--untracked] [--modified]    把單一環境目錄還原成 workspace 目前 commit 的樣子：刪除被 ignore 的狀態(kubeconfig、.env、PVC 資料、code repo)，未 git add 與已修改的檔案會詢問 (需為 git repo，不支援外部 K8S，可以使用 kde reset -h 查看詳細說明)"
     echo "  project, proj, namespace, ns                        project 管理 (可以使用 kde project -h 查看詳細說明)"
     echo "  projects, projs                                     projects(namespaces) 專案集合管理"
     echo "  ngrok                                               啟動 ngrok"
@@ -139,8 +162,25 @@ fi
 case "$1" in
     --init|init)
         touch ${KDE_ENV_FILE}
-        cp -r ${KDE_TEMPLATES_PATH}/init/. ${KDE_PATH}/
-        cp -r ${KDE_DOCS_PATH} ${KDE_DOCS_TARGET_PATH}
+        # workspace 還不是 git repo 就 git init（ADR-0003 決策 8、9）：kde reset 以 commit 為準，
+        # 新的 workspace 一開始就要符合這個前提。已經是 repo（包括位於上層 repo 之內）時不動。
+        # 只 init，不建立 commit：commit 的作者與內容由使用者決定。
+        if ! command -v git >/dev/null 2>&1; then
+            echo "⚠️  找不到 git，略過 git init（kde reset 需要 workspace 是 git repo）"
+        elif [[ "$(git -C "${KDE_PATH}" rev-parse --is-inside-work-tree 2>/dev/null)" != "true" ]]; then
+            git init -q "${KDE_PATH}"
+            echo "已在 ${KDE_PATH} 執行 git init（尚未建立 commit）"
+        fi
+        # -n：不覆蓋既有的檔案。重複執行 init 時，使用者自訂過的 .gitignore 等
+        # 不能被範本蓋掉（workspace 的 .gitignore 常有 ! 加回來的規則）。
+        cp -rn ${KDE_TEMPLATES_PATH}/init/. ${KDE_PATH}/
+        # 文件已存在時不覆蓋：使用者可能只保留了部分文件，或做過修改。
+        # 要更新請執行 kde docs，它會先詢問。
+        if [[ -e ${KDE_DOCS_TARGET_PATH} ]]; then
+            echo "kde-cli 文件已存在（${KDE_DOCS_TARGET_PATH}），略過；要更新請執行 kde docs"
+        else
+            copy_kde_docs
+        fi
         exit 0
         ;;
     -v|version|--version)
@@ -290,7 +330,7 @@ case "$1" in
                 exit 0
             fi
         fi
-        cp -r ${KDE_DOCS_PATH} ${KDE_DOCS_TARGET_PATH}
+        copy_kde_docs
         echo "kde-cli 文件已建立"
         exit 0
         ;;

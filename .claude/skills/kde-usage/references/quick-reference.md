@@ -5,7 +5,7 @@
 ### 基礎指令
 
 ```bash
-# 初始化 KDE 環境
+# 初始化 KDE workspace（不是 git repo 時會執行 git init，不建立 commit）
 kde init
 
 # 列出所有環境
@@ -44,9 +44,22 @@ kde status [json]
 kde remove <env_name>
 kde rm <env_name>
 
-# 重置環境
-kde reset [env_name]
+# 重置環境：把 environments/<env>/ 還原成 workspace 目前 commit 的樣子（需為 git repo，不支援外部 K8s）
+kde reset [env_name]                         # 預覽後逐類詢問
+kde reset [env_name] -y                      # 不詢問，只刪除被 ignore 的狀態（非互動必須帶 -y）
+kde reset [env_name] -y --untracked          # 一併刪除還沒 git add 的檔案
+kde reset [env_name] -y --modified           # 一併把被修改的已追蹤檔案還原成 commit 的版本
 ```
+
+**`kde reset` 的三類處理**（環境在執行中會先停止）：
+
+| 類別 | 例子 | 處理 |
+|---|---|---|
+| 被 ignore 的狀態 | kubeconfig、pki、`.env`、`kind-config.yaml`、PVC 資料、專案的 code repo | 刪除（在容器內以 root 執行） |
+| 還沒 `git add` 的檔案 | 剛寫好的 `deploy.sh`、新專案的 `project.env` | 詢問；`--untracked` 直接刪除 |
+| 已追蹤但與 commit 不同 | 改過但還沒 commit 的 `project.env`、`values.yaml` | 詢問；`--modified` 以 `git restore` 還原 |
+
+預覽會警告救不回來的東西：有未 commit 或未 push 修改的 code repo（只比對本機的 remote-tracking ref，不 fetch）、PVC 資料、`.env` 裡的 port 等本機設定。`-y` 不詢問：第二、三類保留，除非另外帶 `--untracked`、`--modified`。stdin 不是終端又沒帶 `-y` 時直接拒絕，不等待輸入。
 
 ### 環境選項說明
 
@@ -864,7 +877,7 @@ kde start <env_name>
 ### 環境清理
 
 ```bash
-# 重置環境（保留 namespaces）
+# 重置環境：還原成 workspace 目前 commit 的樣子（PVC 資料與 code repo 一併清除，專案定義保留）
 kde reset <env_name>
 
 # 完全移除環境
@@ -952,6 +965,7 @@ kde init                           # 初始化
 kde start <env> [kind|k3d|k8s]    # 建立/啟動
 kde use <env>                      # 切換
 kde status                         # 查看狀態
+kde reset <env> [-y]               # 還原成 commit 的樣子
 kde rm <env>                       # 移除
 ```
 

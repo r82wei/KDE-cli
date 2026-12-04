@@ -55,8 +55,11 @@ Current tests, grouped by what they cover:
 | openclaw 備份/還原 | `test-openclaw-backup.sh` |
 | openclaw 映像 | `test-openclaw-image-tags.sh` |
 | k9s | `test-k9s-user-env.sh` |
-| Environment | `test-kind-config-env.sh` |
+| Environment | `test-kind-config-env.sh`, `test-env-stop-volumes.sh` |
 | Workspace 定位 | `test-kde-path-resolution.sh` |
+| Workspace 初始化 | `test-kde-init.sh` |
+| 環境重置 | `test-kde-reset.sh`（互動部分用 `script(1)` 模擬終端，沒有就略過） |
+| 子命令呼叫自身 | `test-run-kde-self.sh` |
 | Install | `test-local-install.sh`, `test-docker-install.sh` |
 
 `test.sh` and `test/cloudflare.sh` are manual scratch harnesses, not test runners.

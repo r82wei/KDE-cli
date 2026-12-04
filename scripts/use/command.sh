@@ -32,5 +32,6 @@ if [[ ! -f ${ENVIROMENTS_PATH}/${CUR_ENV}/.env || ! -f ${ENVIROMENTS_PATH}/${CUR
         export ENV_TYPE="kind"
     fi
 
-    kde create ${CUR_ENV} ${ENV_TYPE}
+    # run_kde 定義在 kde.sh，確保用的是同一份 kde，而不是 PATH 上的版本
+    run_kde create ${CUR_ENV} ${ENV_TYPE}
 fi

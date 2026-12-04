@@ -52,7 +52,7 @@ AI agent 與 CI 沒有 TTY，也不能回答提問。它們需要的每個操作
 
 - **證據**：
   - 要求確認：`kde reset`、`openclaw reset` / `downgrade` / `backup`、`openclaw onboard`（已初始化時）、clone 目標已存在時。
-  - 拒絕：外部 K8s 沒有 `undeploy.sh` 時不做預設刪除；有未提交修改時不 pull；容器運行中不 reset；安裝路徑為 `/`、`/usr` 等時中止安裝。
+  - 拒絕：外部 K8s 沒有 `undeploy.sh` 時不做預設刪除；有未提交修改時不 pull；容器運行中不 reset（openclaw）；外部 K8s 環境不 `kde reset`、非互動又沒帶 `-y` 時不 `kde reset`；安裝路徑為 `/`、`/usr` 等時中止安裝。
   - 不猜測：降級的備份編號無效時報錯（`openclaw.sh:1110-1114`）。
   - 先備份再覆蓋：降級前備份現況（`openclaw.sh:1136-1141`）。
 - **遵守情形**：⚠️ 不一致。`kde remove`、`kde project remove`、`kde project pull --force`、Cloudflare 的 DNS 覆寫、

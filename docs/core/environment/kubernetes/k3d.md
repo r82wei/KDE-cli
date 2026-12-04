@@ -96,8 +96,8 @@ kde restart [env_name]
 # 刪除 K3D 環境
 kde remove <env_name>
 
-# 重置 K3D 環境（保留配置）
-kde reset [env_name]
+# 重置 K3D 環境：還原成 workspace 目前 commit 的樣子（需為 git repo，詳見 workspace.md）
+kde reset [env_name] [-y] [--untracked] [--modified]
 
 # 切換到 K3D 環境
 kde use <env_name>

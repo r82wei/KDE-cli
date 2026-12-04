@@ -506,7 +506,7 @@ KDE-cli 會自動從當前目錄往上搜尋 `kde.env` 檔案，自動定位 Wor
 mkdir my-workspace
 cd my-workspace
 
-# 2. 執行初始化（會建立 kde.env 和基本結構）
+# 2. 執行初始化（會建立 kde.env 和基本結構；目錄還不是 git repo 時會執行 git init，但不建立 commit）
 kde init
 
 # 3. 建立第一個環境
@@ -565,9 +565,44 @@ kde restart dev-env
 kde remove dev-env
 kde rm dev-env
 
-# 重置環境
+# 重置環境（還原成 workspace 目前 commit 的樣子，見下方說明）
 kde reset dev-env
 ```
+
+#### 重置環境（`kde reset`）
+
+`kde reset <env>` 把 `environments/<env>/` 還原成 workspace 目前 commit 的樣子，等同剛 clone 下來的狀態。
+要留什麼由 git 決定：commit 的是定義（`k8s.env`、`init.sh`、`project.env`、pipeline 腳本），
+被 `.gitignore` 排除的是在這台機器上產生的狀態。範圍只限這個環境目錄，不動 workspace 的其他地方。
+
+- **workspace 必須是 git repo**：不是時會報錯，請先 `git init`（或 `kde init`）並 commit 環境與專案的定義
+- **外部 K8s 環境（`k8s`）不支援**：叢集不在本機，而且還原會刪掉你提供的 kubeconfig
+- 環境在執行中會先停止（叢集隨之刪除）
+- 先預覽，把與 commit 不同的東西分三類列出：
+
+| 類別 | 例子 | 處理 |
+|---|---|---|
+| 被 ignore 的狀態 | kubeconfig、pki、`.env`、`kind-config.yaml`、PVC 資料、專案的 code repo | 確認後刪除（在容器內以 root 執行，其他 uid 的 PVC 檔案也刪得掉） |
+| 還沒 `git add` 的檔案 | 剛寫好的 `deploy.sh`、新專案的 `project.env` | 詢問是否刪除 |
+| 已追蹤但與 commit 不同 | 改過但還沒 commit 的 `project.env`、`values.yaml` | 詢問是否以 `git restore` 還原 |
+
+刪除後救不回來的東西，預覽時會明確警告：
+
+- **code repo 裡沒 commit 或沒 push 的修改**：code repo 會連同目錄一起刪除。預覽會逐一檢查，列出有未 commit、
+  未 push 或 stash 的 repo（只比對本機的 remote-tracking ref，不會 fetch）
+- **PVC 資料**：一律清除，沒有保留選項
+- **`.env`**：port 等本機設定下次 `kde start` 時要重新輸入
+
+```bash
+kde reset dev-env                               # 預覽後逐類詢問
+kde reset dev-env -y                            # 不詢問，只刪除被 ignore 的狀態；其他兩類保留
+kde reset dev-env -y --untracked --modified     # 三類都處理，與 commit 完全一致
+```
+
+`--untracked`、`--modified` 在互動時也能用，代表該類不再詢問、直接處理。
+stdin 不是終端（腳本、CI、AI agent）又沒帶 `-y` 時會直接拒絕，不會等待輸入。
+
+在第一個 commit 之前，環境目錄裡的所有東西都算「還沒 `git add`」，`-y` 不會刪掉它們。
 
 ### 專案管理
 
@@ -1123,7 +1158,7 @@ env | sort
 將 Workspace 發布到 Git 倉庫，供團隊使用：
 
 ```bash
-# 1. 建立 Git 倉庫
+# 1. 建立 Git 倉庫（kde init 在目錄還不是 git repo 時也會自動 git init）
 git init
 kde init
 kde start dev-env kind

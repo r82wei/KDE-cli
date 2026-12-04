@@ -139,16 +139,17 @@
 
 ### UC-ENV-10 重置環境
 
-**狀態**：⚠️ 有落差
+**狀態**：✅ 已依 [ADR-0003](../adr/0003-reset-restore-to-committed-state.md) 改寫
 
 > 身為開發者，我想要把環境的叢集狀態清掉重來，但保留專案與我自訂的叢集設定，以便從乾淨的狀態重建。
 
-- **命令**：`kde reset [env]`
+- **命令**：`kde reset [env] [-y] [--untracked] [--modified]`
 - **主要流程**：
-  1. 確認環境存在，詢問「確定要重置？」，回答不是 `y` 就結束。
-  2. 環境運行中就先 `kde stop`。
-  3. 刪除環境目錄下除了 `namespaces/` 與 `*.template.yaml` 以外的所有東西（含 `k8s.env`、`.env`、kubeconfig、PKI）。
-  4. 詢問「是否要保留 namespaces？」，回答不是 `y` / `Y` 就刪除整個環境目錄（模板也一併刪除）。
-- **結果**：保留 namespaces 時，環境因為沒有 `k8s.env` 而不再「存在」，需要重新 `kde start <env>` 建立；專案資料夾會被沿用。
-- **落差**：頂層 help 寫的是「清除全部 environments 和 projects 資料夾」，與實際作用範圍不符；外部 K8s 文件說不支援，但程式碼沒有擋。見 [GAP-12](09-gaps.md#gap-12)、[GAP-14](09-gaps.md#gap-14)。
-- 出處：`scripts/reset/command.sh`
+  1. 確認環境存在；外部 K8s（`ENV_TYPE=k8s`）拒絕；workspace 不是 git repo 時報錯，提示 `git init` 或 `kde init`。
+  2. stdin 不是終端又沒帶 `-y` 就拒絕，不等待輸入。
+  3. 以 git 把環境目錄與 commit 不同的東西分三類並預覽：被 ignore 的狀態（含 PVC 資料與巢狀的 code repo）、還沒 `git add` 的檔案、已追蹤但與 commit 不同的檔案；逐一檢查會被刪除的 code repo 有沒有未 commit ／未 push 的修改並警告。
+  4. 詢問（或依 `-y`、`--untracked`、`--modified`）決定處理哪幾類；第一類不同意就整個取消。
+  5. 環境運行中就先 `kde stop`。
+  6. 在容器內以 root 刪除（先驗證每個路徑都在環境目錄底下），已追蹤的檔案以 `git restore` 還原。
+- **結果**：環境目錄回到剛 clone workspace 時的樣子；`k8s.env`、`init.sh`、專案定義等 commit 過的檔案保留，可以直接 `kde start <env>` 重建。
+- 出處：`scripts/reset/command.sh`、`scripts/utils/reset.sh`
