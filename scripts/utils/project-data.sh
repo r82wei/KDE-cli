@@ -248,3 +248,152 @@ exit_if_project_data_not_ignored() {
     echo "   /.kde-data" >&2
     return 1
 }
+
+# ---------------------------------------------------------------------------
+# 找出 data 目錄（ADR-0001 決策 4–7）
+# ---------------------------------------------------------------------------
+
+# 在 deploy-env 容器裡執行 kubectl。
+# 不用 exec_script_in_deploy_env_without_tty：它把錯誤吞掉、一律回傳 0，
+# 這裡需要分辨「查詢失敗」與「查到空的」——前者若被當成後者，存檔會無聲地少一塊。
+run_project_data_kubectl() {
+    local kubeconfig="${ENVIROMENTS_PATH}/${CUR_ENV}/${KUBE_CONFIG_DIR}/config"
+    docker run --rm \
+        --net "${DOCKER_NETWORK}" \
+        -e KUBECONFIG=/.kube/config \
+        -v "${kubeconfig}:/.kube/config" \
+        "${KDE_DEPLOY_ENV_IMAGE}" \
+        bash -c "$1" </dev/null
+}
+
+# 向叢集查詢 namespace <proj> 的 PVC，每行一筆 <pvc 名稱><TAB><storageClassName>。
+# 只在專案已部署時呼叫；查詢失敗回傳 1。
+get_project_data_pvcs() {
+    local proj=$1 out
+    # shellcheck disable=SC2016
+    if ! out=$(run_project_data_kubectl "kubectl -n '${proj}' get pvc -o jsonpath='{range .items[*]}{.metadata.name}{\"\\t\"}{.spec.storageClassName}{\"\\n\"}{end}'"); then
+        echo "❌ 無法向叢集查詢 ${proj} 的 PVC 清單" >&2
+        return 1
+    fi
+    printf '%s\n' "${out}" | sed '/^[[:space:]]*$/d'
+}
+
+# KDE_DATA_EXCLUDE（逗號分隔）轉成陣列 DATA_EXCLUDE_LIST，去掉每項前後的空白
+parse_project_data_exclude() {
+    DATA_EXCLUDE_LIST=()
+    local item
+    local -a items=()
+    IFS=',' read -r -a items <<< "${KDE_DATA_EXCLUDE}"
+    for item in "${items[@]}"; do
+        item="${item#"${item%%[![:space:]]*}"}"
+        item="${item%"${item##*[![:space:]]}"}"
+        [[ -n "${item}" ]] && DATA_EXCLUDE_LIST+=("${item}")
+    done
+    return 0
+}
+
+# $1 是否在其餘參數之中
+is_project_data_in_list() {
+    local needle=$1 item
+    shift
+    for item in "$@"; do
+        if [[ "${item}" == "${needle}" ]]; then
+            echo "true"
+            return 0
+        fi
+    done
+    echo "false"
+}
+
+# 決定要保存哪些目錄。結果放在全域陣列：
+#   DATA_INCLUDE    要保存的目錄名（依名稱排序）
+#   DATA_IGNORED    每筆 <目錄名><TAB><理由>
+#   DATA_CODE_DIRS  專案目錄下第一層所有的 git repo（不論是不是 PVC），manifest 用來記錄 code commit
+# 有無法處理的 PVC 時回傳 1。
+#
+# 判定規則（對每個 PVC）：
+#   1. 名稱在 KDE_DATA_EXCLUDE 中 → 忽略
+#   2. 同名目錄存在且本身是 git repo（.git 可能是目錄，也可能是 worktree 的檔案）→ code，忽略
+#   3. 同名目錄存在、不是 git repo → 保存
+#   4. 同名目錄不存在 → 中止：資料不在 workspace 裡（例如 storageClass 不是 local-path），
+#      無聲地略過就等於存檔少一塊
+classify_project_data_dirs() {
+    local project_path=$1 pvc_file=$2
+    local name sc dir rc=0
+    local -a pvc_names=() include=()
+
+    DATA_INCLUDE=()
+    DATA_IGNORED=()
+    DATA_CODE_DIRS=()
+    parse_project_data_exclude
+
+    while IFS=$'\t' read -r name sc; do
+        [[ -n "${name}" ]] || continue
+        pvc_names+=("${name}")
+        dir="${project_path}/${name}"
+        if [[ $(is_project_data_in_list "${name}" "${DATA_EXCLUDE_LIST[@]}") == "true" ]]; then
+            DATA_IGNORED+=("${name}"$'\t'"列在 KDE_DATA_EXCLUDE")
+        elif [[ -e "${dir}/.git" ]]; then
+            DATA_IGNORED+=("${name}"$'\t'"code（git repo）")
+        elif [[ -L "${dir}" ]]; then
+            # symlink（例如 kde proj link 建的）打包時只會收進連結本身，資料不會跟著走
+            echo "❌ PVC ${name} 對應的 ${dir} 是 symlink，打包時資料不會跟著走" >&2
+            echo "   若確定不需要保存，把它加進 project.env 的 KDE_DATA_EXCLUDE" >&2
+            rc=1
+        elif [[ -d "${dir}" ]]; then
+            include+=("${name}")
+        else
+            echo "❌ PVC ${name}（storageClass：${sc:-未設定}）的資料不在專案目錄裡：${dir} 不存在" >&2
+            echo "   kde 只能保存 local-path 放在專案目錄底下的 PVC。" >&2
+            echo "   若確定不需要保存，把它加進 project.env 的 KDE_DATA_EXCLUDE（逗號分隔）" >&2
+            rc=1
+        fi
+    done < "${pvc_file}"
+
+    for name in "${DATA_EXCLUDE_LIST[@]}"; do
+        if [[ $(is_project_data_in_list "${name}" "${pvc_names[@]}") == "false" ]]; then
+            echo "⚠️  KDE_DATA_EXCLUDE 中的 ${name} 不是這個專案的 PVC（打錯字？）" >&2
+        fi
+    done
+
+    # 專案目錄下不對應任何 PVC 的第一層子目錄：本來就不會保存，列出來讓使用者發現判定錯誤
+    local -a others=()
+    while IFS= read -r -d '' name; do
+        others+=("${name}")
+    done < <(find "${project_path}" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -printf '%P\0' 2>/dev/null | LC_ALL=C sort -z)
+    for name in "${others[@]}"; do
+        if [[ -e "${project_path}/${name}/.git" ]]; then
+            DATA_CODE_DIRS+=("${name}")
+        fi
+        if [[ -d "${project_path}/${name}" && $(is_project_data_in_list "${name}" "${pvc_names[@]}") == "false" ]]; then
+            DATA_IGNORED+=("${name}"$'\t'"不是 PVC")
+        fi
+    done
+
+    if [[ ${#include[@]} -gt 0 ]]; then
+        mapfile -t DATA_INCLUDE < <(printf '%s\n' "${include[@]}" | LC_ALL=C sort)
+    fi
+    return ${rc}
+}
+
+# 把 DATA_INCLUDE 與 DATA_IGNORED 印給使用者看（ADR-0001 決策 7）
+print_project_data_classification() {
+    local project_path=$1 name reason size entry
+    echo "將保存的 data："
+    if [[ ${#DATA_INCLUDE[@]} -eq 0 ]]; then
+        echo "  （無）"
+    fi
+    for name in "${DATA_INCLUDE[@]}"; do
+        # PVC 裡可能有主機使用者讀不到的子目錄，du 只算得到讀得到的部分
+        size=$(du -sh "${project_path}/${name}" 2>/dev/null | cut -f1) || true
+        printf '  %-24s (%s)\n' "${name}" "${size:-?}"
+    done
+    if [[ ${#DATA_IGNORED[@]} -gt 0 ]]; then
+        echo "忽略的資料夾："
+        for entry in "${DATA_IGNORED[@]}"; do
+            name=${entry%%$'\t'*}
+            reason=${entry#*$'\t'}
+            printf '  %-24s %s\n' "${name}" "${reason}"
+        done
+    fi
+}
