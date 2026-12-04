@@ -23,6 +23,18 @@ run_kde() {
     bash "${KDE_CLI_PATH}/kde.sh" -C "${KDE_PATH}" "$@"
 }
 
+# 把 kde-cli 的文件複製到 workspace 的 docs/kde-cli，已存在的會整個換掉。
+#
+# 不能直接 cp -r docs <workspace>/docs/kde-cli：
+#   - <workspace>/docs/ 不存在時 cp 會失敗（全新目錄執行 kde init 就是這樣）
+#   - 目標已存在時 cp 會複製成 docs/kde-cli/docs/ 巢狀目錄，而不是覆蓋
+# 所以先刪掉目標、建好上層目錄，再複製。呼叫端負責決定要不要覆蓋。
+copy_kde_docs() {
+    rm -rf "${KDE_DOCS_TARGET_PATH}"
+    mkdir -p "$(dirname "${KDE_DOCS_TARGET_PATH}")"
+    cp -r "${KDE_DOCS_PATH}" "${KDE_DOCS_TARGET_PATH}"
+}
+
 # 解析全域旗標。目前只有 -C/--workspace，且一律要寫在子命令之前
 # （kde -C <path> <command> ...）。
 #
@@ -150,8 +162,16 @@ fi
 case "$1" in
     --init|init)
         touch ${KDE_ENV_FILE}
-        cp -r ${KDE_TEMPLATES_PATH}/init/. ${KDE_PATH}/
-        cp -r ${KDE_DOCS_PATH} ${KDE_DOCS_TARGET_PATH}
+        # -n：不覆蓋既有的檔案。重複執行 init 時，使用者自訂過的 .gitignore 等
+        # 不能被範本蓋掉（workspace 的 .gitignore 常有 ! 加回來的規則）。
+        cp -rn ${KDE_TEMPLATES_PATH}/init/. ${KDE_PATH}/
+        # 文件已存在時不覆蓋：使用者可能只保留了部分文件，或做過修改。
+        # 要更新請執行 kde docs，它會先詢問。
+        if [[ -e ${KDE_DOCS_TARGET_PATH} ]]; then
+            echo "kde-cli 文件已存在（${KDE_DOCS_TARGET_PATH}），略過；要更新請執行 kde docs"
+        else
+            copy_kde_docs
+        fi
         exit 0
         ;;
     -v|version|--version)
@@ -301,7 +321,7 @@ case "$1" in
                 exit 0
             fi
         fi
-        cp -r ${KDE_DOCS_PATH} ${KDE_DOCS_TARGET_PATH}
+        copy_kde_docs
         echo "kde-cli 文件已建立"
         exit 0
         ;;

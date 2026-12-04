@@ -17,8 +17,8 @@
 | ID | 類別 | 驗證 | 摘要 |
 |---|---|---|---|
 | [GAP-01](#gap-01) | A | 已執行 | Pipeline stage 失敗時，`ALLOW_FAILURE` 與 `FAIL_FAST=false` 不生效；`redeploy` 會把失敗的解除部署當成成功 |
-| [GAP-02](#gap-02) | A | 已執行 | `kde init` 在全新目錄失敗（結束碼 1） |
-| [GAP-03](#gap-03) | A | 已執行 | 重複 `kde init` 產生巢狀的 `docs/kde-cli/docs` |
+| [GAP-02](#gap-02) | A | 已執行 | ~~`kde init` 在全新目錄失敗（結束碼 1）~~ **已修正** |
+| [GAP-03](#gap-03) | A | 已執行 | ~~重複 `kde init` 產生巢狀的 `docs/kde-cli/docs`~~ **已修正** |
 | [GAP-04](#gap-04) | A | 讀碼 | 「主機只需要 Docker」不成立：還需要 `envsubst`、`openssl`、`git` 等 |
 | [GAP-05](#gap-05) | A | 讀碼 | `kde project create` 不建立 K8s namespace |
 | [GAP-06](#gap-06) | A | 讀碼 | ngrok token 寫到當前目錄，讀取卻在 workspace 根目錄 |
@@ -72,6 +72,8 @@
 <a id="gap-02"></a>
 ### GAP-02 `kde init` 在全新目錄失敗
 
+> **已修正**：`kde.sh` 的 `copy_kde_docs` 會先建立上層目錄再複製。由 `test/test-kde-init.sh` 驗證。
+
 - **宣稱**：`mkdir my-workspace && cd my-workspace && kde init`（`docs/core/workspace.md`「從頭建立」）。
 - **實際**：`cp: cannot create directory '…/docs/kde-cli': No such file or directory`，結束碼 1。
   `kde.env` 與 `.gitignore` 已經建立，所以 workspace 其實可以用，但命令回報失敗，文件也沒有複製。
@@ -80,6 +82,8 @@
 
 <a id="gap-03"></a>
 ### GAP-03 重複初始化產生巢狀目錄
+
+> **已修正**：`kde init` 在 `docs/kde-cli` 已存在時不覆蓋，改為提示執行 `kde docs`；`kde docs` 確認覆蓋後以 `copy_kde_docs` 整個換掉，不再產生巢狀目錄。同時修正重複 `kde init` 會以範本蓋掉既有 `.gitignore` 的問題（改用 `cp -n`）。由 `test/test-kde-init.sh` 驗證。
 
 - **實際**：`docs/kde-cli` 已存在時，`cp -r docs docs/kde-cli` 會複製成 `docs/kde-cli/docs/`，而不是覆蓋。
   `kde docs` 選擇覆蓋時用的是同一個指令（`kde.sh:293`），推定有相同結果（這一支沒有執行）。
