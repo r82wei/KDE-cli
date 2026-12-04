@@ -25,6 +25,8 @@ show_help() {
     echo "  remove, rm          刪除專案"
     echo "  exec                進入專案 container"
     echo "  ingress             建立 ingress"
+    echo "  data <action>       保存／推送／還原專案的 data（PVC 目錄），action：save|push|restore|list"
+    echo "                      （詳見 kde proj data -h）"
 }
 
 show_exec_help() {
@@ -321,6 +323,33 @@ case "${COMMAND}" in
         select_port ${TARGET_NAMESPACE} "service" ${TARGET_SERVICE}
         create_ingress ${TARGET_NAMESPACE} ${INGRESS_NAME} ${DOMAIN} ${TARGET_SERVICE} ${TARGET_PORT}
         echo "Ingress 已建立：${DOMAIN} -> ${TARGET_SERVICE}:${TARGET_PORT}"
+        ;;
+    data)
+        # 邏輯都在 scripts/utils/project-data.sh，這裡只做分派
+        source ${KDE_SCRIPTS_PATH}/utils/project-data.sh
+        if [[ -z "${PROJECT_NAME}" || "${PROJECT_NAME}" == "-h" || "${PROJECT_NAME}" == "--help" ]]; then
+            show_project_data_help
+            exit 0
+        fi
+        # 本檔是被 kde.sh source 進去的，而 kde.sh 開了 set -e，
+        # 必須用 `|| rc=$?` 承接非零回傳
+        rc=0
+        parse_project_data_args "${@:3}" || rc=$?
+        if [[ ${rc} -eq 2 ]]; then
+            exit 0
+        elif [[ ${rc} -ne 0 ]]; then
+            exit 1
+        fi
+        exit_if_project_not_exist "${PROJECT_NAME}"
+        load_project_env "${PROJECT_NAME}"
+        rc=0
+        case "${DATA_ACTION}" in
+            save) save_project_data "${PROJECT_NAME}" || rc=$? ;;
+            push) push_project_data "${PROJECT_NAME}" "${DATA_TAG}" || rc=$? ;;
+            restore) restore_project_data "${PROJECT_NAME}" || rc=$? ;;
+            list) list_project_data "${PROJECT_NAME}" || rc=$? ;;
+        esac
+        exit ${rc}
         ;;
     *)
         echo "不支援的指令: $1"

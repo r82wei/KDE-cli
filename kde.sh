@@ -281,6 +281,16 @@ if [[ -z ${OPENCLAW_IMAGE} ]]; then
     export OPENCLAW_IMAGE=docker.io/r82wei/kde-openclaw:latest
     echo "OPENCLAW_IMAGE=${OPENCLAW_IMAGE}" >> ${KDE_ENV_FILE}
 fi
+# kde proj data：推送、拉取與讀寫本機 OCI layout（固定版本，見 GAP-17）
+if [[ -z ${ORAS_IMAGE} ]]; then
+    export ORAS_IMAGE=ghcr.io/oras-project/oras:v1.4.0
+    echo "ORAS_IMAGE=${ORAS_IMAGE}" >> ${KDE_ENV_FILE}
+fi
+# kde proj data：打包與解包 PVC 目錄。需要 GNU tar（--sort=name），busybox 的 tar 不支援，所以不用 alpine
+if [[ -z ${KDE_DATA_TAR_IMAGE} ]]; then
+    export KDE_DATA_TAR_IMAGE=debian:13.8-slim
+    echo "KDE_DATA_TAR_IMAGE=${KDE_DATA_TAR_IMAGE}" >> ${KDE_ENV_FILE}
+fi
 
 
 # 設定 ngrok 的環境變數
