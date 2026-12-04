@@ -162,6 +162,15 @@ fi
 case "$1" in
     --init|init)
         touch ${KDE_ENV_FILE}
+        # workspace 還不是 git repo 就 git init（ADR-0003 決策 8、9）：kde reset 以 commit 為準，
+        # 新的 workspace 一開始就要符合這個前提。已經是 repo（包括位於上層 repo 之內）時不動。
+        # 只 init，不建立 commit：commit 的作者與內容由使用者決定。
+        if ! command -v git >/dev/null 2>&1; then
+            echo "⚠️  找不到 git，略過 git init（kde reset 需要 workspace 是 git repo）"
+        elif [[ "$(git -C "${KDE_PATH}" rev-parse --is-inside-work-tree 2>/dev/null)" != "true" ]]; then
+            git init -q "${KDE_PATH}"
+            echo "已在 ${KDE_PATH} 執行 git init（尚未建立 commit）"
+        fi
         # -n：不覆蓋既有的檔案。重複執行 init 時，使用者自訂過的 .gitignore 等
         # 不能被範本蓋掉（workspace 的 .gitignore 常有 ! 加回來的規則）。
         cp -rn ${KDE_TEMPLATES_PATH}/init/. ${KDE_PATH}/
