@@ -58,6 +58,7 @@ Current tests, grouped by what they cover:
 | Environment | `test-kind-config-env.sh`, `test-env-stop-volumes.sh` |
 | Workspace 定位 | `test-kde-path-resolution.sh` |
 | Workspace 初始化 | `test-kde-init.sh` |
+| 環境重置 | `test-kde-reset.sh`（互動部分用 `script(1)` 模擬終端，沒有就略過） |
 | 子命令呼叫自身 | `test-run-kde-self.sh` |
 | Install | `test-local-install.sh`, `test-docker-install.sh` |
 
