@@ -140,7 +140,7 @@ show_help() {
     echo "  expose                                              將 service/pod port forward 到本地指定的 port"
     echo "  exec                                                進入 k8s node container 環境"
     echo "  reset [env_name] [-y] [--untracked] [--modified]    把單一環境目錄還原成 workspace 目前 commit 的樣子：刪除被 ignore 的狀態(kubeconfig、.env、PVC 資料、code repo)，未 git add 與已修改的檔案會詢問 (需為 git repo，不支援外部 K8S，可以使用 kde reset -h 查看詳細說明)"
-    echo "  project, proj, namespace, ns                        project 管理 (可以使用 kde project -h 查看詳細說明)"
+    echo "  project, proj, namespace, ns                        project 管理，含 kde proj data 保存／推送／還原專案的 PVC 資料 (可以使用 kde project -h、kde proj data -h 查看詳細說明)"
     echo "  projects, projs                                     projects(namespaces) 專案集合管理"
     echo "  ngrok                                               啟動 ngrok"
     echo "  cloudflare-tunnel <target> [options]                透過 Cloudflare Tunnel 建立連線 (可以使用 kde cloudflare-tunnel -h 查看詳細說明)"

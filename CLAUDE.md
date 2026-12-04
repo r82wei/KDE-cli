@@ -60,6 +60,7 @@ Current tests, grouped by what they cover:
 | Workspace 初始化 | `test-kde-init.sh` |
 | 環境重置 | `test-kde-reset.sh`（互動部分用 `script(1)` 模擬終端，沒有就略過） |
 | 子命令呼叫自身 | `test-run-kde-self.sh` |
+| project data | `test-project-data-args.sh`, `test-project-data-preflight.sh`, `test-project-data-volumes.sh`, `test-project-data-manifest.sh`, `test-project-data-guard.sh`, `test-project-data-save.sh`, `test-project-data-store.sh`, `test-project-data-push.sh`, `test-project-data-restore.sh`, `test-project-data-integration.sh`（真的 docker 與暫時的 `registry:2.8.3`，沒有 docker 就略過；暫存目錄放在 repo 的 `.data-test-tmp/`，因為容器內執行時 docker daemon 看不到這個 shell 的 `/tmp`） |
 | Install | `test-local-install.sh`, `test-docker-install.sh` |
 
 `test.sh` and `test/cloudflare.sh` are manual scratch harnesses, not test runners.
@@ -78,6 +79,7 @@ Current tests, grouped by what they cover:
 - `scripts/<command>/command.sh` - Each CLI subcommand is a separate script
 - `scripts/utils/` - Shared utility functions (pipeline engine, project helpers, K8s operations)
 - `scripts/utils/openclaw.sh` - `kde openclaw` 的容器生命週期邏輯（三種容器共用一組掛載參數）
+- `scripts/utils/project-data.sh` - `kde proj data` 的全部邏輯（存檔、推送、還原、保留規則；設計見 `docs/adr/0001-project-data-oci-artifact.md`）
 - `scripts/utils/environment/` - Environment-type-specific logic (kind.sh, k3d.sh, k8s.sh)
 - `dockerfiles/` - Dockerfiles for all integrated tools
 - `templates/init/` - Project initialization templates

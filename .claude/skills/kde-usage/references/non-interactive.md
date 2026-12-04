@@ -32,6 +32,7 @@ non-interactive form below, or hand the command to the user.
 | Switch environment | `kde use <env>` |
 | Stop / remove an environment | `kde stop [env] [-f]`, `kde rm <env>` (both destructive, see SKILL.md) |
 | Reset an environment to the committed state | `kde reset <env> -y [--untracked] [--modified]` (destructive, see SKILL.md; `-y` alone keeps un-added and modified files) |
+| Save / push / restore project data | `kde proj data <project> save -y [--push]`, `push [<tag>]`, `list [--remote]`, `restore [<tag>\|<ref>] [-f]` (save stops the service; restore needs the project undeployed — see SKILL.md) |
 | List projects / pods | `kde proj ls`, `kde proj pod <project>` |
 | Pod logs | `kde proj tail <project> <pod> [lines] --no-tty` |
 | Command in a pod | `kde proj pod-exec <project> <pod> --command "<cmd>"` |
@@ -89,6 +90,7 @@ These have no flag that removes the TTY requirement.
 | `kde proj ingress` | Domain, service, port |
 | `kde projects fetch`, `kde projects pull` | Per project: download the repo or not |
 | `kde reset` (without `-y`) | Confirms deleting ignored state, then whether to delete un-added files and revert modified tracked files. With no TTY it exits 1 at once instead of waiting |
+| `kde proj data <p> save` (without `-y`) | Confirms stopping the service (or starting the environment and deploying). With no TTY it exits 1 at once; afterwards it never prompts about pruning or pushing (it only warns) |
 | `kde code-server` | Password, every time; no flag or environment variable replaces it |
 | `kde ngrok service` / `pod` | Namespace, resource, port; the token on first use |
 | `kde cloudflare-tunnel` | Anything not passed as a flag (`-n`, `-s`, `--pod`, `-p`, `-u`, `-d`); a custom domain needs a browser login on first use |

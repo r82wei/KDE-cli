@@ -383,6 +383,97 @@ kde project remove <project_name>
 kde proj rm myapp
 ```
 
+### 專案 data 的保存與還原（kde proj data）
+
+把專案的 data（PVC 目錄）存成本機的存檔，可以推到 registry，並在同一台或另一台 VM 的同一個 workspace 還原。設計與理由見 [ADR-0001](../adr/0001-project-data-oci-artifact.md)。
+
+一個系統 = 環境 × code × data：環境由 workspace 的 commit 釘住，code 由 repo 的 commit 釘住，`kde proj data` 負責 git 釘不住的 data。存檔裡**只有 data**，外加一份 manifest 記錄對應的 workspace commit 與 code commit；不包含環境定義、code、`node_modules` 等衍生物，也不包含 `.env`、kubeconfig 等位置綁定的設定。
+
+```bash
+kde proj data <project> save    [-t|--tag <tag>] [-y|--yes] [--push]   # 存檔到本機
+kde proj data <project> push    [<tag>]                                # 推到 registry（預設最新一份），寫入 data.env
+kde proj data <project> restore [<tag>|<ref>] [-f|--force]             # 還原
+kde proj data <project> list    [--remote]                             # 列出本機（或 registry 上）的存檔
+kde proj data -h
+```
+
+**限制**
+
+- 只支援 kind / k3d 環境。外部 K8s（`ENV_TYPE=k8s`）的 PVC 不在 workspace 裡，直接報錯
+- k3d 在 [ADR-0002](../adr/0002-k3d-own-local-path-provisioner.md)（位於分支 `docs/k3d-local-path-adr`）實作之前，undeploy 再 deploy 時可能無法建立新的 PVC，存檔流程不可靠
+
+**什麼是 data**
+
+- **以叢集上的 PVC 清單為準**：存檔時向叢集查詢專案 namespace 的 PVC，每個 PVC 對應專案目錄下同名的子目錄
+- **PVC 對應的目錄本身是 git repo（有 `.git`）就是 code，不保存**。專案有多個 repo 也都認得出來
+- 不想保存的 PVC（例如當快取用的）寫進 `project.env` 的 `KDE_DATA_EXCLUDE`（逗號分隔）。只有黑名單、沒有白名單：chart 之後新增 PVC 時，最壞只是存檔變大，不會無聲地少存
+- PVC 的資料不在專案目錄裡（例如 storageClass 不是 local-path）時中止存檔，除非它在 `KDE_DATA_EXCLUDE` 中
+- 執行時會印出會保存哪些目錄，以及每個沒被保存的子目錄與理由（code、在 `KDE_DATA_EXCLUDE` 中、不是 PVC）
+
+**save：依原本的狀態停止服務或先部署，結束後恢復原狀**
+
+PVC 清單只能從叢集查詢，而 data 要在服務停止之後打包才一致，所以 `save` 會：
+
+| 原本的狀態 | 流程 | 結束時 |
+|---|---|---|
+| 專案在跑 | 詢問 → 查詢 PVC → undeploy → 存檔 | 重新部署 |
+| 環境在跑、專案沒在跑 | 詢問 → 部署 → 查詢 PVC → undeploy → 存檔 | 維持未部署 |
+| 環境沒在跑 | 詢問 → 啟動環境 → 部署 → 查詢 PVC → undeploy → 存檔 | 維持未部署，並停止環境 |
+
+- 不論存檔成功與否都會回到原本的狀態；恢復失敗時會印出要手動執行的指令
+- `-y` 略過詢問；沒帶 `-y` 而 stdin 不是終端（腳本、CI、AI agent）時直接拒絕，不會等待輸入
+- undeploy 之後會等 namespace 裡的 Pod 全部消失才打包（`KDE_DATA_UNDEPLOY_TIMEOUT`，預設 300 秒）
+- **pipeline 在部署時不可以再次 init 或 seed**，否則會改掉要保存或剛還原的資料
+- code 有未 commit 或未 push 的修改時只警告，不會帶進存檔；需要時請自行 commit 並 push
+- 存完會套用本機保留規則，接著決定是否推送：帶 `--push` 直接推送；在終端機執行且有設定 `KDE_DATA_REPOSITORY` 時詢問；否則不推送，之後可用 `kde proj data <project> push <tag>`
+
+**本機存檔與保留規則**
+
+存檔一律先存在 workspace 根目錄的 `.kde-data/<env>/<project>/`（OCI layout）。同一個專案的所有存檔共用 layer，內容沒變的 PVC 只存一份。
+
+- 每個專案在本機保留 `KDE_DATA_KEEP` 份（預設 5）。超過時由舊到新逐一詢問要刪除還是長期保留；長期保留的之後不算進份數、也不再詢問。詢問時會標示哪些已推送到 registry（刪掉本機副本仍可取回）
+- 非互動環境不會刪除，只印警告
+- **`.kde-data/` 必須被 gitignore**。workspace 是 git repo 而沒有排除時，`save` 會拒絕執行。新的 workspace 由 `kde init` 的範本帶入；既有的 workspace 請手動在 `.gitignore` 加上 `/.kde-data`
+
+**推送到 registry 與 data.env**
+
+- registry 位置由 `KDE_DATA_REPOSITORY` 指定（建議寫在 `kde.env`，可在 `project.env` 覆寫），沒有預設值。存檔推到 `${KDE_DATA_REPOSITORY}/<env>/<project>:<tag>`，tag 預設為時間戳
+- 推送後在專案目錄寫入 `data.env`（要進版控），以 digest 記錄引用（tag 可以被覆寫，digest 不會）：
+
+  ```bash
+  KDE_DATA_REF=registry.example.com/kde-data/dev/myapp@sha256:...
+  KDE_DATA_TAG=20261204-120000
+  KDE_DATA_PUSHED_AT=2026-12-04T12:00:00+08:00
+  ```
+
+  commit `data.env` 之後，那個 workspace commit 就同時釘住了環境、code 與 data
+- **認證**：ORAS 在容器中執行，只會讀主機的 `~/.docker/config.json`（唯讀掛載）。主機使用 credential helper（`credsStore` / `credHelpers`）時，容器內讀不到認證，會印出警告；請讓認證直接存在 `config.json` 裡
+- 存檔可能含客戶資料，registry 上 repository 的權限要依環境設定
+
+**restore**
+
+- **專案必須沒在跑**（`-f` 也不會略過）。kde 不自動停止服務，請先 `kde proj undeploy <project>`
+- 不帶參數時讀 `data.env` 的 `KDE_DATA_REF`；不含 `/` 的參數是本機的 tag；含 `/` 的是 registry 上的 reference（`repo:tag` 或 `repo@sha256:...`）
+- 先以 digest 找本機，有就直接用；沒有才從 registry 拉進本機
+- workspace commit、code commit 與存檔時不同只警告（code 不同時會提示 `git -C <repo> checkout <commit>`），不會自動 checkout
+- 目標目錄不是空的時拒絕；帶 `-f` 會把舊目錄改名為 `<目錄>.bak-<時間戳>`，不刪除
+- 還原後照常執行 `kde proj deploy <project>`。若 PVC 卡在 Pending 或資料沒有出現，可能是 PV 綁定的問題（ADR-0001 未決事項 1）
+
+**範例：把運行中的系統交給另一台 VM**
+
+```bash
+# VM A
+kde proj data myapp save --push
+git add environments/dev/namespaces/myapp/data.env && git commit -m "data: myapp"
+git push
+
+# VM B
+git pull
+kde start dev
+kde proj data myapp restore
+kde proj deploy myapp
+```
+
 ## 使用範例
 
 ### 範例 1：建立 Node.js 專案並部署
@@ -701,6 +792,9 @@ git push
 | `HELM_DATA_HOME` | Helm 資料目錄 | `${PROJECT_PATH}/.helm/data` |
 | `HELM_PLUGINS` | Helm 外掛目錄 | `${PROJECT_PATH}/.helm/plugins` |
 | `KDE_MOUNT_[名稱]` | 掛載檔案或資料夾 | `KDE_MOUNT_SSH=${HOME}/.ssh:${HOME}/.ssh:ro` |
+| `KDE_DATA_EXCLUDE` | `kde proj data` 不保存的 PVC，逗號分隔 | `cache-redis-0,tmp-data` |
+| `KDE_DATA_REPOSITORY` | `kde proj data` 推送的 registry（覆寫 `kde.env`） | `registry.example.com/kde-data` |
+| `KDE_DATA_KEEP` | `kde proj data` 本機保留的份數（預設 5） | `10` |
 
 ### Pipeline 配置項目
 

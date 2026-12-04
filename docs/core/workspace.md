@@ -108,6 +108,8 @@ workspace/
 ├── kde.env                      # 全域配置：工具映像版本
 ├── current.env                  # 當前使用的環境名稱
 ├── k9s/                         # 全域 K9s 設定目錄
+├── .kde-data/                   # kde proj data 的本機存檔（不版控，必須 gitignore）
+│   └── <env>/<project>/         # 每個專案一個 OCI layout，加上 kept、pushed 記錄檔
 ├── environments/                # 所有環境的根目錄
 │   ├── dev-env/                 # 開發環境
 │   │   ├── k8s.env              # 環境基本配置（版控）
@@ -129,6 +131,7 @@ workspace/
 │   │       │   ├── build.sh     # CI 建置腳本
 │   │       │   ├── deploy.sh    # CD 部署腳本
 │   │       │   ├── undeploy.sh  # 卸載腳本
+│   │       │   ├── data.env     # kde proj data push 寫入的存檔引用（版控）
 │   │       │   └── repo/        # Git 倉庫內容
 │   │       └── project-b/       # 專案 B
 │   │           └── ...
@@ -160,6 +163,9 @@ environments/*/namespaces/*/*/
 
 # PVC 掛載目錄（根據實際情況）
 environments/*/namespaces/*/pvc-*/
+
+# kde proj data 的本機存檔（PVC 資料，可能含客戶資料）
+/.kde-data
 ```
 
 建議納入版本控制的檔案：
@@ -172,7 +178,10 @@ environments/*/k3d-config.template.yaml
 environments/*/init.sh
 environments/*/namespaces/*/project.env  # 專案配置
 environments/*/namespaces/*/*.sh         # CI/CD 腳本
+environments/*/namespaces/*/data.env     # kde proj data 的存檔引用（repository@digest）
 ```
+
+> **既有的 workspace 需要手動在 `.gitignore` 加上 `/.kde-data`**。`kde init` 的範本已經有這一行，但 `kde init` 不會覆蓋既有的 `.gitignore`。`.kde-data/` 存的是 PVC 的資料（可能含客戶資料），被 commit 就會散布給所有能 clone workspace 的人；workspace 是 git repo 而沒有排除時，`kde proj data save` 會拒絕執行。`data.env` 則要進版控：commit 它之後，那個 workspace commit 就同時釘住了環境、code 與 data（見 [專案文件](./project.md) 的〈專案 data 的保存與還原〉）。
 
 ## 配置檔案說明
 
@@ -208,6 +217,12 @@ TELEPRESENCE_IMAGE=datawire/telepresence:2.19.0
 # 代理工具
 NGROK_PROXY_IMAGE=ngrok/ngrok:latest
 CLOUDFLARE_TUNNEL_PROXY_IMAGE=cloudflare/cloudflared:latest
+
+# kde proj data（存檔的打包與推送）
+ORAS_IMAGE=ghcr.io/oras-project/oras:v1.4.0
+KDE_DATA_TAR_IMAGE=debian:13.8-slim
+# 存檔推送的 registry（可選，沒有預設值；可在 project.env 覆寫）
+# KDE_DATA_REPOSITORY=registry.example.com/kde-data
 
 # Debug 模式（可選）
 # KDE_DEBUG=true  # 啟用後會顯示所有執行的 shell 指令
@@ -930,6 +945,9 @@ environments/*/namespaces/*/*/
 
 # PVC 掛載目錄
 environments/*/namespaces/*/pvc-*/
+
+# kde proj data 的本機存檔（PVC 資料，可能含客戶資料）
+/.kde-data
 ```
 
 ### 4. 敏感資訊管理
