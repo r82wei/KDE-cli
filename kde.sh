@@ -12,6 +12,17 @@ export KDE_DOCS_PATH=${KDE_CLI_PATH}/docs
 export KDE_TEMPLATES_PATH=${KDE_CLI_PATH}/templates
 # 設定 KDE scripts 路徑
 export KDE_SCRIPTS_PATH=${KDE_CLI_PATH}/scripts
+
+# 子命令內部要再呼叫 kde 時，一律用這個函式，不要直接寫 kde。
+#
+# 直接寫 kde 會執行 PATH 上的那一份，也就是 /usr/local/bin/kde 這個已安裝的版本，
+# 不一定是現在正在跑的這一份：在 repo 裡用 bash kde.sh 開發或測試時，restart/reset
+# 會悄悄改用舊版程式重建叢集。帶 -C 是為了讓子程序固定在同一個 workspace，
+# 不依賴 $PWD 重新推導。
+run_kde() {
+    bash "${KDE_CLI_PATH}/kde.sh" -C "${KDE_PATH}" "$@"
+}
+
 # 解析全域旗標。目前只有 -C/--workspace，且一律要寫在子命令之前
 # （kde -C <path> <command> ...）。
 #

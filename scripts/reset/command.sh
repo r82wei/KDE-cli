@@ -15,7 +15,8 @@ fi
 
 # 停止環境
 if [[ $(is_env_running ${CUR_ENV}) == "true" ]]; then
-    kde stop ${CUR_ENV}
+    # run_kde 定義在 kde.sh，確保用的是同一份 kde，而不是 PATH 上的版本
+    run_kde stop ${CUR_ENV}
 fi
 
 # 列出 ${ENVIROMENTS_PATH}/${CUR_ENV} 底下的資料夾與檔案(包含隱藏檔但不包含 *.template.yaml 檔案與 . 和 .. 資料夾)，使用 for 迴圈移除 namespace 以外的資料夾與檔案
