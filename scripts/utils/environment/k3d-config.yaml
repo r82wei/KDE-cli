@@ -66,6 +66,16 @@ ports:
 #   - ip: 1.1.1.1
 #     hostnames:
 #       - cloud.flare.dns
+options:
+  k3s: # options passed on to K3s itself
+    extraArgs:
+      # 停用 k3s 內建的 local-storage，改由 kde 安裝 local-path-provisioner
+      # （k3s 每次啟動都會把內建的 local-path-config 還原成預設值，見 docs/adr/0002-k3d-own-local-path-provisioner.md）
+      # 自訂模板（k3d-config.template.yaml）也必須保留這個參數，否則 kde start 會中止
+      - arg: "--disable=local-storage"
+        nodeFilters:
+          - server:*
+# 以下為其他可用的 options 範例，使用時請合併到上方的 options 區塊
 # options:
 #   k3d: # k3d runtime settings
 #     wait: true # wait for cluster to be usable before returning; same as `--wait` (default: true)
