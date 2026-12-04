@@ -195,6 +195,8 @@ cd KDE-cli
 
 # 2. Run installation (requires sudo permissions)
 sudo ./local-install.sh
+# Or, without sudo (only Docker needed):
+# bash ./docker-install.sh
 
 # 3. Verify installation
 kde --version

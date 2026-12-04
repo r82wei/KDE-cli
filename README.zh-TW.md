@@ -194,6 +194,8 @@ cd KDE-cli
 
 # 2. 執行安裝（需要 sudo 權限）
 sudo ./local-install.sh
+# 或不用 sudo（只需要 Docker）：
+# bash ./docker-install.sh
 
 # 3. 驗證安裝
 kde --version

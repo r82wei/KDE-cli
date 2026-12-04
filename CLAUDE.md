@@ -15,6 +15,12 @@ Only Docker is required on the host; all tools run inside containers.
 # so it needs write access to /usr/local (usually sudo).
 bash ./local-install.sh
 
+# Same install, but run local-install.sh inside a root helper container: no sudo, only
+# docker. Works on the host, and inside a `kde code-server` container (DooD) where it
+# installs into the HOST kde dir that code-server mounts, so both update at once
+# (local-install.sh keeps the directory inode). Installs uncommitted edits too.
+bash ./docker-install.sh
+
 # Entry point
 kde <command>
 ```
@@ -51,7 +57,7 @@ Current tests, grouped by what they cover:
 | k9s | `test-k9s-user-env.sh` |
 | Environment | `test-kind-config-env.sh` |
 | Workspace 定位 | `test-kde-path-resolution.sh` |
-| Install | `test-local-install.sh` |
+| Install | `test-local-install.sh`, `test-docker-install.sh` |
 
 `test.sh` and `test/cloudflare.sh` are manual scratch harnesses, not test runners.
 
