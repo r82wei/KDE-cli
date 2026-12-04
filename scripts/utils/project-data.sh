@@ -544,3 +544,447 @@ exit_if_project_deployed() {
     fi
     return 0
 }
+
+# ---------------------------------------------------------------------------
+# 容器：ORAS 與打包
+# ---------------------------------------------------------------------------
+
+# stdin 是否為終端。包成函式是為了讓測試可以替換
+is_project_data_tty() {
+    if [[ -t 0 ]]; then
+        echo "true"
+    else
+        echo "false"
+    fi
+}
+
+# 連 registry 時給 docker run 的參數（DATA_ORAS_DOCKER_OPTS）與給 oras 的參數（DATA_ORAS_AUTH_ARGS）。
+#
+# 認證比照 get_docker_config_opts：主機有 ~/.docker/config.json 就唯讀掛進去，用 --registry-config 指定。
+# 帳密不放進指令列參數（會出現在 ps 與 shell 歷史裡）。
+# config 使用 credential helper（credsStore / credHelpers）時，容器內沒有那支 helper 程式，讀不到認證。
+#
+# KDE_DATA_ORAS_NETWORK：ORAS 容器連 registry 時用的 docker network（預設用 docker 的預設網路）。
+# registry 只在主機的 localhost 上時（例如測試用的暫時 registry）設為 host。
+prepare_project_data_registry_opts() {
+    DATA_ORAS_DOCKER_OPTS=()
+    DATA_ORAS_AUTH_ARGS=()
+    if [[ -n "${KDE_DATA_ORAS_NETWORK}" ]]; then
+        DATA_ORAS_DOCKER_OPTS+=(--network "${KDE_DATA_ORAS_NETWORK}")
+    fi
+    local config="${HOME}/.docker/config.json"
+    if [[ -f "${config}" ]]; then
+        DATA_ORAS_DOCKER_OPTS+=(-v "${config}:/kde-docker/config.json:ro")
+        DATA_ORAS_AUTH_ARGS+=(--registry-config /kde-docker/config.json)
+        if grep -qE '"(credsStore|credHelpers)"' "${config}" 2>/dev/null; then
+            echo "⚠️  ${config} 使用 credential helper（credsStore / credHelpers），容器內的 ORAS 讀不到這些認證" >&2
+            echo "   若推送或拉取時認證失敗，請讓認證直接存在 config.json 裡（移除 credsStore 後重新 docker login）" >&2
+        fi
+    fi
+    return 0
+}
+
+# 執行 ORAS 容器。$1=要掛載的目錄（以相同路徑掛載）；$2=工作目錄；$3=registry|local；其餘為 oras 參數。
+# 以主機使用者身分執行，寫進 layout 的檔案才會屬於主機使用者。
+# local：只動本機 layout，不需要網路（--network none）。
+run_project_data_oras() {
+    local dir=$1 workdir=$2 mode=$3
+    shift 3
+    local -a opts=(--rm --name "${PROJECT_DATA_CONTAINER_PREFIX}-oras-$$-${RANDOM}" --user "$(id -u):$(id -g)" -e HOME=/tmp
+        -v "${dir}:${dir}" -w "${workdir}")
+    local -a extra=()
+    if [[ "${mode}" == "registry" ]]; then
+        prepare_project_data_registry_opts
+        opts+=("${DATA_ORAS_DOCKER_OPTS[@]}")
+        extra=("${DATA_ORAS_AUTH_ARGS[@]}")
+    else
+        opts+=(--network none)
+    fi
+    docker run "${opts[@]}" "${ORAS_IMAGE}" "$@" "${extra[@]}" </dev/null
+}
+
+# 讀本機 layout 的內容（一個容器跑完所有 tag，避免每個 tag 啟動一次容器）。輸出：
+#   T<TAB><tag><TAB><manifest digest>
+#   L<TAB><title><TAB><layer digest><TAB><size>     （屬於上一個 T）
+# layout 不存在時沒有輸出。
+read_project_data_layout_raw() {
+    local layout=$1
+    [[ -f "${layout}/index.json" ]] || return 0
+    # shellcheck disable=SC2016
+    docker run --rm --name "${PROJECT_DATA_CONTAINER_PREFIX}-oras-$$-${RANDOM}" \
+        --user "$(id -u):$(id -g)" -e HOME=/tmp --network none \
+        -v "${layout}:${layout}" -w "${layout}" \
+        --entrypoint sh "${ORAS_IMAGE}" -c '
+            set -e
+            for t in $(oras repo tags --oci-layout "$1"); do
+                d=$(oras resolve --oci-layout "$1:$t")
+                printf "T\t%s\t%s\n" "$t" "$d"
+                oras manifest fetch --oci-layout "$1@$d" --format go-template="$2"
+            done' _ "${layout}" \
+            '{{range .content.layers}}L{{"\t"}}{{index .annotations "org.opencontainers.image.title"}}{{"\t"}}{{.digest}}{{"\t"}}{{.size}}{{"\n"}}{{end}}' \
+        </dev/null
+}
+
+# 把本機 layout 的內容讀進全域變數：
+#   DATA_INDEX_TAGS          tag，由舊到新（依 manifest 的 KDE_DATA_CREATED_AT，不依 tag 字串：tag 可以自訂）
+#   DATA_INDEX_DIGEST[tag]   manifest digest
+#   DATA_INDEX_SIZE[tag]     所有 layer 的大小合計（bytes）
+#   DATA_INDEX_CREATED[tag]  KDE_DATA_CREATED_AT
+#   DATA_INDEX_MANIFEST[tag] kde-data-manifest 在 layout 裡的 blob 檔路徑
+#   DATA_INDEX_LAYERS[tag]   每行 <title><TAB><digest><TAB><size>
+load_project_data_index() {
+    local proj=$1 layout raw kind a b c d tag="" created epoch
+    layout=$(get_project_data_layout "${proj}")
+    declare -gA DATA_INDEX_DIGEST=() DATA_INDEX_SIZE=() DATA_INDEX_CREATED=() DATA_INDEX_MANIFEST=() DATA_INDEX_LAYERS=()
+    DATA_INDEX_TAGS=()
+
+    if ! raw=$(read_project_data_layout_raw "${layout}"); then
+        echo "❌ 無法讀取本機存檔：${layout}" >&2
+        return 1
+    fi
+
+    local -a tags=()
+    while IFS=$'\t' read -r kind a b c d; do
+        case "${kind}" in
+            T)
+                tag=${a}
+                tags+=("${tag}")
+                DATA_INDEX_DIGEST[${tag}]=${b}
+                DATA_INDEX_SIZE[${tag}]=0
+                DATA_INDEX_LAYERS[${tag}]=""
+                ;;
+            L)
+                [[ -n "${tag}" ]] || continue
+                DATA_INDEX_SIZE[${tag}]=$(( ${DATA_INDEX_SIZE[${tag}]} + ${c:-0} ))
+                DATA_INDEX_LAYERS[${tag}]+="${a}"$'\t'"${b}"$'\t'"${c}"$'\n'
+                if [[ "${a}" == "${PROJECT_DATA_MANIFEST_NAME}" ]]; then
+                    DATA_INDEX_MANIFEST[${tag}]="${layout}/blobs/${b%%:*}/${b#*:}"
+                fi
+                ;;
+        esac
+    done <<< "${raw}"
+
+    # 依建立時間排序：轉成 epoch（不同時區寫出的 -Iseconds 不能直接比字串），轉不了就用原字串
+    local -a keyed=()
+    for tag in "${tags[@]}"; do
+        created=$(read_project_data_manifest "${DATA_INDEX_MANIFEST[${tag}]:-/nonexistent}" KDE_DATA_CREATED_AT)
+        DATA_INDEX_CREATED[${tag}]=${created}
+        epoch=$(date -d "${created}" +%s 2>/dev/null) || epoch=${created}
+        keyed+=("${epoch:-0}"$'\t'"${tag}")
+    done
+    if [[ ${#keyed[@]} -gt 0 ]]; then
+        mapfile -t DATA_INDEX_TAGS < <(printf '%s\n' "${keyed[@]}" | LC_ALL=C sort -t $'\t' -k1,1 -k2,2 | cut -f2)
+    fi
+    return 0
+}
+
+# 把一個 PVC 目錄打包成 <out_dir>/<volume>.tar.gz。
+#
+# 在容器內以 root 執行：PVC 內的檔案屬於各服務的 uid（例如 mysql 為 999），主機使用者讀不到。
+# 結果必須是確定性的：內容沒變時 layer digest 要相同，本機與 registry 的去重才會生效。
+#   --sort=name、--format=posix 加上去掉 atime/ctime 的 pax 設定：順序與標頭固定
+#   --numeric-owner：只記 uid/gid，不記名稱（容器裡沒有服務的使用者名稱）
+#   gzip -n：不寫入檔名與時間戳
+# 保留 uid/gid/權限/mtime，還原後 mysql 等服務才讀得到。輸出 chown 回主機使用者，失敗時在容器內刪掉。
+pack_project_data_volume() {
+    local project_path=$1 volume=$2 out_dir=$3
+    # shellcheck disable=SC2016
+    docker run --rm --name "${PROJECT_DATA_CONTAINER_PREFIX}-pack-$$-${RANDOM}" \
+        --user 0:0 --network none \
+        -v "${project_path}:${project_path}:ro" \
+        -v "${out_dir}:${out_dir}" \
+        --entrypoint bash "${KDE_DATA_TAR_IMAGE}" -c '
+            set -o pipefail
+            out="$3/$2.tar.gz"
+            if tar --sort=name --numeric-owner --format=posix \
+                    --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
+                    -C "$1" -cf - "$2" | gzip -n > "${out}"; then
+                chown "$4" "${out}"
+            else
+                rm -f "${out}"
+                exit 1
+            fi' _ "${project_path}" "${volume}" "${out_dir}" "$(id -u):$(id -g)" \
+        </dev/null
+}
+
+# 打包 DATA_INCLUDE（由 save_project_data 產生）並存進本機 layout 的 <tag>。
+# 只做打包與存放，不管服務的停止與部署；也不查詢叢集（呼叫時專案已經解除部署）。
+create_project_data() {
+    local proj=$1 tag=$2 project_path data_dir layout tmp rc=0 vol
+    project_path="${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${proj}"
+    data_dir=$(get_project_data_dir "${proj}")
+    layout=$(get_project_data_layout "${proj}")
+
+    if [[ ${#DATA_INCLUDE[@]} -eq 0 ]]; then
+        echo "❌ 沒有要保存的 data" >&2
+        return 1
+    fi
+
+    # 暫存目錄放在 .kde-data 底下，不放 /tmp：docker daemon 不一定看得到這個 shell 的 /tmp
+    # （例如在 code-server 容器裡執行 kde 時），而 workspace 一定是以相同路徑掛載的
+    mkdir -p "${data_dir}"
+    tmp=$(mktemp -d "${data_dir}/tmp.XXXXXX") || return 1
+
+    write_project_data_manifest "${project_path}" "${tmp}/${PROJECT_DATA_MANIFEST_NAME}" "${DATA_INCLUDE[@]}" || rc=1
+
+    local -a files=("${PROJECT_DATA_MANIFEST_NAME}:${PROJECT_DATA_MANIFEST_MEDIA_TYPE}")
+    if [[ ${rc} -eq 0 ]]; then
+        for vol in "${DATA_INCLUDE[@]}"; do
+            echo "↓ 打包 ${vol} ..."
+            if ! pack_project_data_volume "${project_path}" "${vol}" "${tmp}"; then
+                echo "❌ 打包 ${vol} 失敗" >&2
+                rc=1
+                break
+            fi
+            files+=("${vol}.tar.gz:${PROJECT_DATA_LAYER_MEDIA_TYPE}")
+        done
+    fi
+
+    if [[ ${rc} -eq 0 ]]; then
+        echo "↓ 存進本機 ${layout}:${tag} ..."
+        if ! run_project_data_oras "${data_dir}" "${tmp}" local push \
+                --oci-layout "${layout}:${tag}" \
+                --artifact-type "${PROJECT_DATA_ARTIFACT_TYPE}" \
+                "${files[@]}" >/dev/null; then
+            echo "❌ 存進本機 layout 失敗" >&2
+            rc=1
+        fi
+    fi
+
+    rm -rf "${tmp}"
+    return ${rc}
+}
+
+# ---------------------------------------------------------------------------
+# save（ADR-0001 決策 9）
+# ---------------------------------------------------------------------------
+
+# 解除部署後，等 namespace 裡的 Pod 全部消失才打包。
+# undeploy.sh（例如 helm uninstall）可能不等 Pod 結束就回來，這時服務可能還在寫入。
+PROJECT_DATA_UNDEPLOY_TIMEOUT_DEFAULT=300
+PROJECT_DATA_POLL_INTERVAL=2
+
+# 部署與解除部署都在子 shell 裡執行：pipeline 內部有 exit（例如 pull_if_project_repo_not_exist），
+# 也會改動 KDE_PIPELINE_STAGES 等全域變數；在子 shell 裡，失敗時 save 仍能接著恢復原狀。
+# 非互動時改用不配置 TTY 的 pipeline（同 kde proj deploy --no-tty）。
+deploy_project_data_target() {
+    (
+        [[ $(is_project_data_tty) == "true" ]] || export KDE_PIPELINE_NO_TTY=true
+        declare -F execute_pipeline >/dev/null || source "${KDE_SCRIPTS_PATH}/utils/pipeline.sh"
+        execute_pipeline "$1"
+    )
+}
+
+undeploy_project_data_target() {
+    (
+        [[ $(is_project_data_tty) == "true" ]] || export KDE_PIPELINE_NO_TTY=true
+        undeploy_project "$1"
+    )
+}
+
+wait_project_data_undeployed() {
+    local proj=$1 timeout waited=0 state
+    timeout=${KDE_DATA_UNDEPLOY_TIMEOUT:-${PROJECT_DATA_UNDEPLOY_TIMEOUT_DEFAULT}}
+    while true; do
+        state=$(get_project_deploy_state "${proj}")
+        if [[ "${state}" == "false" ]]; then
+            return 0
+        fi
+        if [[ ${waited} -ge ${timeout} ]]; then
+            echo "❌ 解除部署後 ${timeout} 秒，namespace ${proj} 裡仍有 Pod（或無法查詢），不打包：資料可能還在被寫入" >&2
+            return 1
+        fi
+        if [[ ${waited} -eq 0 ]]; then
+            echo "等待 ${proj} 的 Pod 結束 ..."
+        fi
+        sleep "${PROJECT_DATA_POLL_INTERVAL}"
+        waited=$((waited + PROJECT_DATA_POLL_INTERVAL))
+    done
+}
+
+# k3d 上部署失敗時的補充說明
+print_project_data_k3d_hint() {
+    if [[ "${ENV_TYPE}" == "k3d" ]]; then
+        echo "   k3d 已知問題：環境重啟過後可能無法建立新的 PVC（見 ADR-0002），部署失敗可能是這個原因" >&2
+    fi
+}
+
+# 依 save 開始時記錄的原始狀態（DATA_SAVE_WAS_ENV_RUNNING、DATA_SAVE_WAS_DEPLOYED）恢復原狀。
+#
+# 要能從 save 的任何一個失敗點呼叫，所以依「目前」的狀態判斷該做什麼，不假設走到了哪一步。
+# 任何一步失敗都告訴使用者要手動執行哪個指令；恢復失敗不影響已完成的存檔。
+restore_project_original_state() {
+    local proj=$1 rc=0 now
+    now=$(get_project_deploy_state "${proj}")
+
+    if [[ "${DATA_SAVE_WAS_DEPLOYED}" == "true" ]]; then
+        if [[ "${now}" != "true" ]]; then
+            echo "↑ 重新部署 ${proj}（回到原本在執行的狀態）"
+            if ! deploy_project_data_target "${proj}"; then
+                echo "❌ 重新部署 ${proj} 失敗，專案目前沒有在執行" >&2
+                echo "   請手動執行：kde proj deploy ${proj}" >&2
+                print_project_data_k3d_hint
+                rc=1
+            fi
+        fi
+        return ${rc}
+    fi
+
+    if [[ "${now}" != "false" ]]; then
+        echo "↓ 解除部署 ${proj}（回到原本未部署的狀態）"
+        if ! undeploy_project_data_target "${proj}"; then
+            echo "❌ 解除部署 ${proj} 失敗" >&2
+            echo "   請手動執行：kde proj undeploy ${proj}" >&2
+            rc=1
+        fi
+    fi
+    if [[ "${DATA_SAVE_WAS_ENV_RUNNING}" != "true" ]]; then
+        echo "↓ 停止環境 ${CUR_ENV}（回到原本未啟動的狀態）"
+        if ! run_kde stop "${CUR_ENV}"; then
+            echo "❌ 停止環境 ${CUR_ENV} 失敗" >&2
+            echo "   請手動執行：kde stop ${CUR_ENV}" >&2
+            rc=1
+        fi
+    fi
+    return ${rc}
+}
+
+# 存檔的完整流程，回傳 0/1。流程與理由見 ADR-0001 決策 9 與實作計畫 Task 6。
+save_project_data() {
+    local proj=$1 project_path tag state answer
+    project_path="${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${proj}"
+
+    exit_if_project_data_unsupported || return 1
+    exit_if_project_data_not_ignored || return 1
+
+    tag=${DATA_TAG:-$(date +%Y%m%d-%H%M%S)}
+    load_project_data_index "${proj}" || return 1
+    if [[ -n "${DATA_INDEX_DIGEST[${tag}]}" ]]; then
+        echo "❌ 本機已經有 tag 為 ${tag} 的存檔，不覆蓋。請用 -t 指定其他 tag" >&2
+        return 1
+    fi
+
+    # ---- 記錄原始狀態 ----
+    DATA_SAVE_WAS_ENV_RUNNING=$(is_env_running "${CUR_ENV}")
+    DATA_SAVE_WAS_DEPLOYED=false
+    if [[ "${DATA_SAVE_WAS_ENV_RUNNING}" == "true" ]]; then
+        state=$(get_project_deploy_state "${proj}")
+        if [[ "${state}" == "error" ]]; then
+            echo "❌ 無法向叢集查詢專案 ${proj} 的狀態" >&2
+            return 1
+        fi
+        DATA_SAVE_WAS_DEPLOYED=${state}
+    fi
+
+    # ---- 說明並詢問 ----
+    echo "存檔 ${proj} 的 data（tag：${tag}）"
+    if [[ "${DATA_SAVE_WAS_DEPLOYED}" == "true" ]]; then
+        echo "  專案 ${proj} 正在執行。存檔期間會暫時停止服務（undeploy），存檔後重新部署，回到執行中的狀態。"
+    elif [[ "${DATA_SAVE_WAS_ENV_RUNNING}" == "true" ]]; then
+        echo "  專案 ${proj} 沒有部署。需要先部署，才能從叢集取得 PVC 清單；"
+        echo "  存檔後會解除部署，回到未部署的狀態。"
+    else
+        echo "  環境 ${CUR_ENV} 沒有啟動。需要先啟動環境並部署 ${proj}，才能從叢集取得 PVC 清單；"
+        echo "  存檔後會解除部署並停止環境，回到原本的狀態。"
+    fi
+    if [[ "${DATA_SAVE_WAS_DEPLOYED}" != "true" ]]; then
+        echo "  注意：部署時 pipeline 不可以再次 init 或 seed，否則會改掉要保存的資料。"
+    fi
+    if [[ "${DATA_YES}" != "true" ]]; then
+        if [[ $(is_project_data_tty) != "true" ]]; then
+            echo "❌ stdin 不是終端，無法詢問確認；非互動執行請帶 -y" >&2
+            return 1
+        fi
+        echo -n "確定要繼續嗎？(y/N) "
+        read -r answer || true
+        if [[ "${answer}" != "y" && "${answer}" != "Y" ]]; then
+            echo "已取消"
+            return 0
+        fi
+    fi
+
+    # ---- 準備 ----
+    if [[ "${DATA_SAVE_WAS_ENV_RUNNING}" != "true" ]]; then
+        echo "↑ 啟動環境 ${CUR_ENV}"
+        # create 與 start 相同，只是不會在最後開啟 k9s
+        if ! run_kde create "${CUR_ENV}"; then
+            echo "❌ 啟動環境 ${CUR_ENV} 失敗，沒有存檔" >&2
+            echo "   環境可能只啟動了一部分，請確認後執行：kde stop ${CUR_ENV}" >&2
+            return 1
+        fi
+    fi
+    if [[ "${DATA_SAVE_WAS_DEPLOYED}" != "true" ]]; then
+        echo "↑ 部署 ${proj}（取得 PVC 清單用）"
+        if ! deploy_project_data_target "${proj}"; then
+            echo "❌ 部署 ${proj} 失敗，沒有存檔" >&2
+            print_project_data_k3d_hint
+            restore_project_original_state "${proj}" || true
+            return 1
+        fi
+    fi
+
+    # ---- 判定 data ----
+    local pvc_file classify_rc=0
+    pvc_file=$(mktemp)
+    if ! get_project_data_pvcs "${proj}" > "${pvc_file}"; then
+        rm -f "${pvc_file}"
+        restore_project_original_state "${proj}" || true
+        return 1
+    fi
+    classify_project_data_dirs "${project_path}" "${pvc_file}" || classify_rc=$?
+    rm -f "${pvc_file}"
+    print_project_data_classification "${project_path}"
+    if [[ ${classify_rc} -ne 0 ]]; then
+        echo "❌ 有無法保存的 PVC，沒有存檔" >&2
+        restore_project_original_state "${proj}" || true
+        return 1
+    fi
+    if [[ ${#DATA_INCLUDE[@]} -eq 0 ]]; then
+        echo "❌ 專案 ${proj} 沒有要保存的 data（沒有 PVC，或全部是 code、被排除）" >&2
+        restore_project_original_state "${proj}" || true
+        return 1
+    fi
+
+    # ---- 停止服務 ----
+    echo "↓ 解除部署 ${proj}（讓 data 處於一致的狀態）"
+    if ! undeploy_project_data_target "${proj}" || ! wait_project_data_undeployed "${proj}"; then
+        echo "❌ 解除部署 ${proj} 失敗，沒有存檔" >&2
+        restore_project_original_state "${proj}" || true
+        return 1
+    fi
+
+    # ---- 存檔 ----
+    # 不論成功與否，都要先恢復原狀，才回報結果
+    local save_rc=0 restore_rc=0 push_rc=0
+    create_project_data "${proj}" "${tag}" || save_rc=$?
+    restore_project_original_state "${proj}" || restore_rc=$?
+    if [[ ${save_rc} -ne 0 ]]; then
+        echo "❌ 存檔失敗" >&2
+        return 1
+    fi
+    echo "✅ 已存檔：$(get_project_data_layout "${proj}"):${tag}"
+
+    # ---- 本機保留規則 ----
+    prune_project_data "${proj}" || true
+
+    # ---- 推送 ----
+    # 放在恢復原狀之後：推送數 GB 可能很久，資料已經在本機了，服務不必等
+    if [[ "${DATA_PUSH}" == "true" ]]; then
+        push_project_data "${proj}" "${tag}" || push_rc=$?
+    elif [[ $(is_project_data_tty) == "true" && -n "${KDE_DATA_REPOSITORY}" ]]; then
+        echo -n "要推送到 registry 嗎？(y/N) "
+        read -r answer || true
+        if [[ "${answer}" == "y" || "${answer}" == "Y" ]]; then
+            push_project_data "${proj}" "${tag}" || push_rc=$?
+        else
+            echo "之後可以用：kde proj data ${proj} push ${tag}"
+        fi
+    else
+        echo "沒有推送。之後可以用：kde proj data ${proj} push ${tag}"
+    fi
+
+    if [[ ${restore_rc} -ne 0 || ${push_rc} -ne 0 ]]; then
+        return 1
+    fi
+    return 0
+}
