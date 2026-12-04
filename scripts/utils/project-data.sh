@@ -397,3 +397,103 @@ print_project_data_classification() {
         done
     fi
 }
+
+# ---------------------------------------------------------------------------
+# manifest
+# ---------------------------------------------------------------------------
+
+# 對 repo 執行 git。safe.directory：code repo 常是在容器裡 clone 的，擁有者不是目前的使用者，
+# git 會以 dubious ownership 拒絕。這裡只讀不寫。
+project_data_git() {
+    git -c safe.directory='*' -C "$@"
+}
+
+# 寫出存檔的 manifest（KEY=VALUE）。
+# $1=專案目錄 $2=輸出檔 $3..=要保存的 PVC
+# code repo 取自 DATA_CODE_DIRS（classify_project_data_dirs 產生）。有多個 repo 時，
+# KDE_DATA_CODE_* 的值以逗號分隔，順序與 KDE_DATA_CODE_REPOS 相同。
+# 未 commit、未 push 只警告，不阻擋（ADR-0001 決策 3）。
+write_project_data_manifest() {
+    local project_path=$1 out=$2
+    shift 2
+    local -a volumes=("$@")
+    local proj ws_commit="" ws_dirty=false
+    proj=$(basename "${project_path}")
+
+    if [[ "$(git -C "${KDE_PATH}" rev-parse --is-inside-work-tree 2>/dev/null)" == "true" ]]; then
+        ws_commit=$(git -C "${KDE_PATH}" rev-parse -q --verify HEAD 2>/dev/null) || ws_commit=""
+        if [[ -n "$(git -C "${KDE_PATH}" status --porcelain 2>/dev/null)" ]]; then
+            ws_dirty=true
+            echo "⚠️  workspace 有未 commit 的修改：這份存檔對應的環境定義沒有被 commit 釘住"
+        fi
+    fi
+
+    local repo dir commit dirty pushed unpushed
+    local repos="" commits="" dirties="" pusheds="" sep=""
+    for repo in "${DATA_CODE_DIRS[@]}"; do
+        dir="${project_path}/${repo}"
+        commit=""
+        dirty=false
+        pushed=false
+        if [[ -e "${dir}/.git" ]]; then
+            commit=$(project_data_git "${dir}" rev-parse -q --verify HEAD 2>/dev/null) || commit=""
+            if [[ -n "$(project_data_git "${dir}" status --porcelain 2>/dev/null)" ]]; then
+                dirty=true
+                echo "⚠️  code repo ${repo} 有未 commit 的修改：這些修改不會被帶走"
+            fi
+            # 只看本機的 remote-tracking ref，不 fetch（不連網路）
+            if [[ -n "${commit}" ]] \
+                && unpushed=$(project_data_git "${dir}" rev-list HEAD --not --remotes 2>/dev/null) \
+                && [[ -z "${unpushed}" ]]; then
+                pushed=true
+            else
+                echo "⚠️  code repo ${repo} 的 commit 還沒 push（依本機的 remote-tracking ref 判斷，沒有 fetch）：另一台 VM 拿不到這個 commit"
+            fi
+        fi
+        repos+="${sep}${repo}"
+        commits+="${sep}${commit}"
+        dirties+="${sep}${dirty}"
+        pusheds+="${sep}${pushed}"
+        sep=","
+    done
+    if [[ -z "${repos}" ]]; then
+        dirties=false
+        pusheds=false
+    fi
+
+    local pvcs="" v
+    sep=""
+    for v in "${volumes[@]}"; do
+        pvcs+="${sep}${v}"
+        sep=","
+    done
+
+    {
+        echo "KDE_DATA_FORMAT=1"
+        echo "KDE_DATA_ENV=${CUR_ENV}"
+        echo "KDE_DATA_PROJECT=${proj}"
+        echo "KDE_DATA_CREATED_AT=$(date -Iseconds)"
+        echo "KDE_DATA_WORKSPACE_COMMIT=${ws_commit}"
+        echo "KDE_DATA_WORKSPACE_DIRTY=${ws_dirty}"
+        echo "KDE_DATA_CODE_REPOS=${repos}"
+        echo "KDE_DATA_CODE_COMMIT=${commits}"
+        echo "KDE_DATA_CODE_DIRTY=${dirties}"
+        echo "KDE_DATA_CODE_PUSHED=${pusheds}"
+        echo "KDE_DATA_PVCS=${pvcs}"
+    } > "${out}"
+}
+
+# 讀 KEY=VALUE 檔裡的一個 key，讀不到回傳空字串。
+# 不可用 source：manifest 可能來自 registry，屬於不受信任的輸入。
+read_project_data_manifest() {
+    local file=$1 key=$2 line
+    [[ -f "${file}" ]] || { echo ""; return 0; }
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        line=${line%$'\r'}
+        if [[ "${line}" == "${key}="* ]]; then
+            echo "${line#*=}"
+            return 0
+        fi
+    done < "${file}"
+    echo ""
+}
