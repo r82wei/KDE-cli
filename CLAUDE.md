@@ -55,7 +55,7 @@ Current tests, grouped by what they cover:
 | openclaw 備份/還原 | `test-openclaw-backup.sh` |
 | openclaw 映像 | `test-openclaw-image-tags.sh` |
 | k9s | `test-k9s-user-env.sh` |
-| Environment | `test-kind-config-env.sh` |
+| Environment | `test-kind-config-env.sh`, `test-env-stop-volumes.sh` |
 | Workspace 定位 | `test-kde-path-resolution.sh` |
 | Install | `test-local-install.sh`, `test-docker-install.sh` |
 
