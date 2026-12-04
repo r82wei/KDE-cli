@@ -576,7 +576,8 @@ prepare_project_data_registry_opts() {
     if [[ -f "${config}" ]]; then
         DATA_ORAS_DOCKER_OPTS+=(-v "${config}:/kde-docker/config.json:ro")
         DATA_ORAS_AUTH_ARGS+=(--registry-config /kde-docker/config.json)
-        if grep -qE '"(credsStore|credHelpers)"' "${config}" 2>/dev/null; then
+        if [[ "${DATA_ORAS_AUTH_WARNED}" != "true" ]] && grep -qE '"(credsStore|credHelpers)"' "${config}" 2>/dev/null; then
+            DATA_ORAS_AUTH_WARNED=true
             echo "⚠️  ${config} 使用 credential helper（credsStore / credHelpers），容器內的 ORAS 讀不到這些認證" >&2
             echo "   若推送或拉取時認證失敗，請讓認證直接存在 config.json 裡（移除 credsStore 後重新 docker login）" >&2
         fi
@@ -1156,5 +1157,68 @@ prune_project_data() {
         fi
         over=$((over - 1))
     done
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# push
+# ---------------------------------------------------------------------------
+
+# 寫 data.env（進版控）。引用一律用 digest，不用 tag：tag 可以被覆寫（ADR-0001 決策 13）
+write_project_data_ref() {
+    local project_path=$1 ref=$2 tag=$3
+    {
+        echo "# 由 kde proj data push 寫入。commit 這個檔案，workspace 的 commit 就同時釘住了環境、code 與 data"
+        echo "KDE_DATA_REF=${ref}"
+        echo "KDE_DATA_TAG=${tag}"
+        echo "KDE_DATA_PUSHED_AT=$(date -Iseconds)"
+    } > "${project_path}/data.env"
+}
+
+# 把本機的一份存檔推到 registry（預設最新一份），寫入 data.env
+push_project_data() {
+    local proj=$1 tag=$2 repository layout local_digest out digest project_path
+    project_path="${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${proj}"
+    repository=$(get_project_data_repository "${proj}") || return 1
+    layout=$(get_project_data_layout "${proj}")
+
+    load_project_data_index "${proj}" || return 1
+    if [[ -z "${tag}" ]]; then
+        if [[ ${#DATA_INDEX_TAGS[@]} -eq 0 ]]; then
+            echo "❌ ${proj} 在本機沒有存檔，請先執行 kde proj data ${proj} save" >&2
+            return 1
+        fi
+        tag=${DATA_INDEX_TAGS[-1]}
+    fi
+    local_digest=${DATA_INDEX_DIGEST[${tag}]}
+    if [[ -z "${local_digest}" ]]; then
+        echo "❌ 本機沒有 tag 為 ${tag} 的存檔（可用 kde proj data ${proj} list 查看）" >&2
+        return 1
+    fi
+
+    # 先在這裡準備一次：認證的警告要印給使用者看，不能被下面的輸出擷取吃掉
+    prepare_project_data_registry_opts
+    echo "↑ 推送 ${tag} 到 ${repository}:${tag} ..."
+    if ! out=$(run_project_data_oras "${layout}" "${layout}" registry cp --from-oci-layout "${layout}:${tag}" "${repository}:${tag}" 2>&1); then
+        echo "${out}" >&2
+        echo "❌ 推送失敗" >&2
+        return 1
+    fi
+    digest=$(printf '%s\n' "${out}" | sed -n 's/^Digest:[[:space:]]*\(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -n 1)
+    if [[ -z "${digest}" ]]; then
+        echo "${out}" >&2
+        echo "❌ 推送後無法取得 registry 上的 digest" >&2
+        return 1
+    fi
+    if [[ "${digest}" != "${local_digest}" ]]; then
+        echo "❌ registry 上的 digest（${digest}）與本機（${local_digest}）不同，推送過程發生了非預期的轉換" >&2
+        return 1
+    fi
+
+    mark_project_data_pushed "${proj}" "${tag}" "${repository}@${digest}"
+    write_project_data_ref "${project_path}" "${repository}@${digest}" "${tag}"
+    echo "✅ 已推送：${repository}@${digest}"
+    echo "   已寫入 ${project_path}/data.env。"
+    echo "   請 commit 這個檔案：那個 workspace commit 就是能重現此系統的版本（環境 × code × data）"
     return 0
 }
