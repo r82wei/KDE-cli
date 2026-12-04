@@ -27,9 +27,9 @@
 | [GAP-09](#gap-09) | A | 讀碼 | `kde stop <env>`、`load-image` 的環境類型取自當前環境 |
 | [GAP-10](#gap-10) | A | 讀碼 | `kde use` 以 `kind-config.yaml` 判斷是否需要建立，對 k3d / 外部 K8s 永遠成立 |
 | [GAP-11](#gap-11) | C | 讀碼 | `redeploy` 只接受 `--no-tty`，其他 pipeline 選項被忽略 |
-| [GAP-12](#gap-12) | B | 比對 | 頂層 help 對 `kde reset` 的描述與實際作用範圍不符 |
+| [GAP-12](#gap-12) | B | 比對 | ~~頂層 help 對 `kde reset` 的描述與實際作用範圍不符~~ **已修正** |
 | [GAP-13](#gap-13) | B | 比對 | `stop`、`restart`、`remove` 的用法文字寫成 `kde k8s …` |
-| [GAP-14](#gap-14) | B | 比對 | 文件說外部 K8s 不支援 `reset`，程式碼沒有擋 |
+| [GAP-14](#gap-14) | B | 比對 | ~~文件說外部 K8s 不支援 `reset`，程式碼沒有擋~~ **已修正** |
 | [GAP-15](#gap-15) | B | 比對 | `kde ngrok` 的 help 列出 `-d`，沒有實作 |
 | [GAP-16](#gap-16) | B | 比對 | 數個存在的功能沒出現在 help 或 `docs/core/` |
 | [GAP-17](#gap-17) | C | 讀碼 | Headlamp 與 ngrok 的映像寫死為 `latest` |
@@ -168,6 +168,8 @@ k3d 環境的設定檔叫 `k3d-config.yaml`，外部 K8s 沒有設定檔，所�
 <a id="gap-12"></a>
 ### GAP-12 `kde reset` 的頂層說明
 
+> **已修正**：`kde reset` 依 [ADR-0003](../adr/0003-reset-restore-to-committed-state.md) 改寫為「把單一環境目錄還原成 workspace 目前 commit 的樣子」，頂層 help 改為描述新行為（作用於一個環境、依 git 分三類處理）。由 `test/test-kde-reset.sh` 驗證。
+
 `kde.sh:119`：「重置 kde 環境，清除全部 environments 和 projects 資料夾」。
 實際（`scripts/reset/command.sh`）只作用於**一個**環境，保留 `*.template.yaml`，並詢問是否保留 `namespaces/`。
 `docs/core/quick-reference.md` 的描述（「保留 namespaces」）比較接近實作。
@@ -180,6 +182,8 @@ k3d 環境的設定檔叫 `k3d-config.yaml`，外部 K8s 沒有設定檔，所�
 
 <a id="gap-14"></a>
 ### GAP-14 外部 K8s 與 `reset`
+
+> **已修正**：`ENV_TYPE=k8s` 時 `kde reset` 直接拒絕執行（ADR-0003 決策 11）。由 `test/test-kde-reset.sh` 驗證。
 
 `docs/core/environment/kubernetes/external-kubernetes.md:89`：「外部 K8s 環境不支援 `kde stop`、`kde restart`、`kde reset`」。
 `stop` 確實只印訊息，但 `reset` 對任何類型都會執行，會刪除外部環境的本機設定（含 kubeconfig）。
@@ -285,7 +289,7 @@ skill 那份少了 `tail --no-tty`，而 skill 的讀者正是需要非互動用
 | `kde project link`、`kde projects link` | 目錄路徑 |
 | `kde project ingress` | domain、service、port |
 | `kde projects fetch` / `pull` | 每個專案是否下載 |
-| `kde reset` | 兩次確認，沒有 `-f` |
+| ~~`kde reset`~~ | **已支援非互動**：`-y` 只刪除被 ignore 的狀態，另帶 `--untracked`、`--modified` 處理其他兩類；stdin 不是終端又沒帶 `-y` 時直接拒絕（ADR-0003 決策 10） |
 | `kde ngrok service` / `pod` | namespace、資源、port（沒有對應的旗標） |
 | `kde telepresence` | CIDR、port 對應、專案選擇 |
 | `kde openclaw onboard` | 精靈本身是互動的 |
@@ -327,4 +331,4 @@ skill 那份少了 `tail --no-tty`，而 skill 的讀者正是需要非互動用
 | Q7 | 未知命令與顯示說明時的結束碼，是否需要統一？ | GAP-27 |
 | Q8 | 主機裝有 `k9s` 時直接使用主機版本，是刻意保留的後門嗎？它與「容器優先」及 kubeconfig 使用容器名稱連線（[CON-03](08-non-functional.md#con-03-叢集連線透過-docker-網路)）都有衝突 | UC-ACC-01 |
 | Q9 | macOS 是否為正式支援的平台？ | NFR-13 |
-| Q10 | 外部 K8s 環境的 `reset`、`exec` 應該被擋下來嗎？ | GAP-14、GAP-26 |
+| Q10 | 外部 K8s 環境的 `reset`、`exec` 應該被擋下來嗎？`reset` 已決定擋下（ADR-0003），`exec` 仍待確認 | GAP-14、GAP-26 |

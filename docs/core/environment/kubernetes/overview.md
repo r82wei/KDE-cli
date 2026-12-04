@@ -107,8 +107,8 @@ kde restart <env_name>
 # 刪除環境
 kde remove <env_name>
 
-# 重置環境（僅 Kind/K3D）
-kde reset <env_name>
+# 重置環境：還原成 workspace 目前 commit 的樣子（僅 Kind/K3D，需為 git repo）
+kde reset <env_name> [-y] [--untracked] [--modified]
 ```
 
 ### Kubernetes 操作
