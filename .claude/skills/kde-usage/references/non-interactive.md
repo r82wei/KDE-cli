@@ -71,9 +71,8 @@ These have no flag that removes the TTY requirement.
 | `kde start`, `kde create` (kind / k3d) | Cluster creation and the default-service install run `docker run -it`. `start` then opens K9s. A new environment also asks for two ports. |
 | `kde restart` | Runs `kde stop` then `kde start` |
 | `kde load-image` | `docker run -it` |
-| `kde proj undeploy` | No `--no-tty` flag. Use `kde proj pipeline <project> --only undeploy --no-tty` when the project has an `undeploy.sh`. Without that script the default action (delete the namespace) runs with `-it`. |
-| `kde proj redeploy --no-tty` on a project with no `undeploy.sh` | Same default action, same `-it` |
-| `kde proj rm <project>` while the environment is running | Undeploys first, as above |
+| `kde proj undeploy` on a project **with** an `undeploy.sh` | No `--no-tty` flag; the pipeline stage runs with `-it`. Use `kde proj pipeline <project> --only undeploy --no-tty` instead. (Without `undeploy.sh` the default action — delete the namespace — works without a TTY.) |
+| `kde proj rm <project>` while the environment is running, project has an `undeploy.sh` | Undeploys first, as above |
 | `kde k9s`, `kde dashboard`, `kde headlamp` (no `-d`), `kde expose` (no `-d`) | Interactive tools / foreground containers |
 | `kde exec`, `kde proj exec`, `kde proj pod-exec` without `--command` | Interactive shells |
 | `kde proj pipeline --shell` | Interactive shell per stage |
