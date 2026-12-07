@@ -57,6 +57,8 @@
   3. 把這個環境設為當前環境。
   4. **啟動**：以模板加環境變數重新產生叢集設定檔 → 確保 Docker 網路存在 → 在 kind/k3d 容器中建立叢集 → 把 kubeconfig 的 server 位址改寫成 `<控制節點容器名稱>:6443`。
   5. **安裝預設服務**：設定 local-path-provisioner（儲存根目錄對應到 `namespaces/`，路徑樣式 `<namespace>/<pvc>`，刪除 PVC 時**不刪資料**）、安裝 ingress-nginx（NodePort 30080/30443）。
+     - kind 修改 kind 映像內建的 provisioner；k3d 以 `--disable=local-storage` 停用 k3s 內建的 local-storage，改為安裝 repo 內固定版本的 manifest（`k3d-local-path-provisioner.yaml`），兩者設定相同（[ADR-0002](../adr/0002-k3d-own-local-path-provisioner.md)）。
+     - k3d 在安裝前檢查 server 節點是否仍有 k3s 內建的 local-storage；仍啟用（例如自訂模板缺少 `--disable=local-storage`）時中止，不安裝預設服務。
   6. 環境目錄下有 `init.sh` 時，在部署容器中執行它。
 - **替代流程**：
   - **環境已存在**：略過「建立」；`k8s.env` 記錄的類型優先於命令列參數。已有 kubeconfig 時也略過「初始化」。

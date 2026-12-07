@@ -61,6 +61,56 @@ create_k3d_env(){
     echo "STORAGE_CLASS=${STORAGE_CLASS}" >> ${K8S_ENV_FILE_PATH}
 }
 
+# k3s 啟動時把內建 addon 的 manifest 寫進這個路徑；以 --disable=local-storage 啟動時不會寫入。
+# 這個檔案在 k3d cluster create 回傳前就已確定，
+# 不像 API 上的 Addon / Deployment 要等 k3s 的 deploy controller 處理，不會有時序問題。
+K3D_BUILTIN_LOCAL_STORAGE_MANIFEST=/var/lib/rancher/k3s/server/manifests/local-storage.yaml
+
+get_k3d_server_containers() {
+    ENV_NAME=$1
+    docker ps --format "{{.Names}}" --filter "name=^k3d-${ENV_NAME}-server-[0-9]+$"
+}
+
+# 檢查 k3s 內建的 local-storage 是否仍然啟用（任一 server 節點有內建 manifest 即視為啟用）
+is_k3d_builtin_local_storage_enabled() {
+    ENV_NAME=$1
+    for container in $(get_k3d_server_containers ${ENV_NAME}); do
+        if docker exec ${container} test -e ${K3D_BUILTIN_LOCAL_STORAGE_MANIFEST}; then
+            echo "true"
+            return
+        fi
+    done
+    echo "false"
+}
+
+show_k3d_builtin_local_storage_error() {
+    echo "❌ k3s 內建的 local-storage 仍然啟用，已中止安裝預設服務" >&2
+    echo "" >&2
+    echo "   kde 會自行安裝 local-path-provisioner（local-path-storage namespace），" >&2
+    echo "   不可以與 k3s 內建的 local-storage 同時存在。" >&2
+    echo "   通常是自訂模板 ${ENV_PATH}/k3d-config.template.yaml 缺少停用參數，請在模板加上：" >&2
+    echo "" >&2
+    echo "   options:" >&2
+    echo "     k3s:" >&2
+    echo "       extraArgs:" >&2
+    echo "         - arg: \"--disable=local-storage\"" >&2
+    echo "           nodeFilters:" >&2
+    echo "             - server:*" >&2
+    echo "" >&2
+    echo "   修改後重建叢集（kde stop 會移除節點容器，kde start 會依模板重新建立）：" >&2
+    echo "     kde stop ${ENV_NAME}" >&2
+    echo "     kde start ${ENV_NAME}" >&2
+}
+
+# 組出在 deploy-env 容器中執行的預設服務安裝腳本。
+# 容器內看不到 repo 的檔案，所以把 manifest 內容以變數帶入腳本開頭。
+get_k3d_install_default_services_script() {
+    local manifest
+    manifest=$(< ${KDE_SCRIPTS_PATH}/utils/environment/k3d-local-path-provisioner.yaml)
+    printf 'K3D_LOCAL_PATH_PROVISIONER_MANIFEST=%q\n' "${manifest}"
+    cat ${KDE_SCRIPTS_PATH}/utils/environment/k3d-install-default-services.sh
+}
+
 init_k3d_config() {
     # 如果 ${ENV_PATH}/k3d-config.template.yaml 存在，則使用 ${ENV_PATH}/k3d-config.template.yaml 設定 k3d-config.yaml
     # 否則使用預設的 k3d-config.yaml 模板 ${KDE_SCRIPTS_PATH}/utils/environment/k3d-config.yaml 設定 k3d-config.yaml
@@ -102,7 +152,14 @@ start_k3d() {
         exit 1
     fi
 
-    script=$(< ${KDE_SCRIPTS_PATH}/utils/environment/k3d-install-default-services.sh)
+    # k3s 內建的 local-storage 若仍啟用，不可以再安裝 kde 的 local-path-provisioner，
+    # 否則會有兩個 provisioner 同時處理 rancher.io/local-path
+    if [[ $(is_k3d_builtin_local_storage_enabled ${ENV_NAME}) == "true" ]]; then
+        show_k3d_builtin_local_storage_error
+        exit 1
+    fi
+
+    script=$(get_k3d_install_default_services_script)
     exec_script_in_deploy_env "${script}"
 
     if [[ -f ${ENV_PATH}/init.sh ]]; then

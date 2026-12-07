@@ -99,7 +99,7 @@
 
   | 變數 | 預設值 |
   |---|---|
-  | `KIND_IMAGE` | `r82wei/kind:v0.27.0` |
+  | `KIND_IMAGE` | `r82wei/kind:v0.33.0` |
   | `K3D_IMAGE` | `r82wei/k3d:v5.8.3` |
   | `KDE_DEPLOY_ENV_IMAGE` | `r82wei/deploy-env:1.0.0` |
   | `NGROK_PROXY_IMAGE` | `r82wei/ngrok-proxy:1.0.0` |

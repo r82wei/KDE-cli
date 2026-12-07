@@ -1,29 +1,21 @@
 #!/bin/bash
 
-# Delete local-path storage class
-kubectl -n kube-system delete storageclass local-path
+# 在 deploy-env 容器中執行（見 start_k3d）。
+# K3D_LOCAL_PATH_PROVISIONER_MANIFEST 由 start_k3d 帶入，內容為 k3d-local-path-provisioner.yaml。
+# k3s 內建的 local-storage 已用 --disable=local-storage 停用，這裡安裝 kde 自己的版本，
+# 設定與 kind 相同（見 docs/adr/0002-k3d-own-local-path-provisioner.md）。
 
-# fix local-path-storage configmap
-kubectl patch configmap local-path-config -n kube-system --type merge -p '{"data": {"config.json": "{\n  \"sharedFileSystemPath\": \"/var/lib/rancher/k3s/storage\"\n}"}}'
-kubectl -n kube-system rollout restart deployment local-path-provisioner
-kubectl wait --for=condition=ready pod -l app=local-path-provisioner -n kube-system --timeout=300s
+if [[ -z "${K3D_LOCAL_PATH_PROVISIONER_MANIFEST}" ]]; then
+    echo "❌ 缺少 local-path-provisioner manifest（K3D_LOCAL_PATH_PROVISIONER_MANIFEST）" >&2
+    exit 1
+fi
 
-# Install local-path storage class
-kubectl apply -f - <<EOF
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: local-path
-  annotations:
-    storageclass.kubernetes.io/is-default-class: "true"
-provisioner: rancher.io/local-path
-parameters:
-  archiveOnDelete: 'false'
-  pathPattern: "{{ .PVC.Namespace }}/{{ .PVC.Name }}"
-reclaimPolicy: Retain
-volumeBindingMode: Immediate
-EOF
-
+# Install local-path-provisioner 與 local-path storage class
+if ! printf '%s\n' "${K3D_LOCAL_PATH_PROVISIONER_MANIFEST}" | kubectl apply -f -; then
+    echo "❌ 安裝 local-path-provisioner 失敗" >&2
+    exit 1
+fi
+kubectl -n local-path-storage rollout status deployment/local-path-provisioner --timeout=300s
 
 # Install ingress-nginx
 helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
@@ -37,4 +29,3 @@ helm install ingress-nginx ingress-nginx/ingress-nginx \
     --set controller.annotationsRiskLevel=Critical \
     --set controller.service.nodePorts.http=30080 \
     --set controller.service.nodePorts.https=30443
-
