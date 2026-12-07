@@ -1,7 +1,7 @@
 # ADR-0002：k3d 停用內建 local-storage，改為自行安裝 local-path-provisioner
 
-- **狀態**：已接受（2026-12-04）
-- **範圍**：k3d 環境的 PVC 儲存設定。kind 不變，外部 K8s 不受影響。
+- **狀態**：已接受（2026-12-04）；修訂（2026-12-07）：kind 也改用同一份 manifest，`allowUnsafePathPattern` 改為依 ADR-0004 決定
+- **範圍**：k3d 與 kind 環境的 PVC 儲存設定（kind 自 2026-12-07 修訂起）。外部 K8s 不受影響。
 
 ## 背景
 
@@ -56,11 +56,24 @@ kde 只在建立叢集時套用一次設定，叢集容器被 Docker 重新啟�
    - teardown：略過刪除，內容與 kind 相同
 4. StorageClass `local-path`：`reclaimPolicy: Delete`、`volumeBindingMode: Immediate`、`pathPattern: "{{ .PVC.Namespace }}/{{ .PVC.Name }}/"`
 
-   `pathPattern` 結尾的 `/` 是必要的：local-path-provisioner 自 v0.0.33 起，要求渲染結果以 `<namespace>/<pvc>/` 開頭（路徑穿越保護），沒有結尾 `/` 會報錯 `pathPattern must start with {{ .PVC.Namespace }}/{{ .PVC.Name }}/`。實際建立的目錄仍是 `<namespace>/<pvc>`，與 kind 相同。kind 目前使用的 `kindest/local-path-provisioner:v20250214-acbabc1a` 早於這項檢查，所以 kind 的 StorageClass 沒有結尾 `/` 仍可運作；kind 的映像升級後要一併加上。
+   `pathPattern` 結尾的 `/` 是必要的：local-path-provisioner 自 v0.0.33 起，要求渲染結果以 `<namespace>/<pvc>/` 開頭（路徑穿越保護），沒有結尾 `/` 會報錯 `pathPattern must start with {{ .PVC.Namespace }}/{{ .PVC.Name }}/`。實際建立的目錄仍是 `<namespace>/<pvc>`，與 kind 相同。kind 原本使用的 `kindest/local-path-provisioner:v20250214-acbabc1a` 早於這項檢查，所以 kind 的 StorageClass 沒有結尾 `/` 仍可運作；修訂後 kind 也改用 v0.0.38，一併加上（見下方「修訂」）。
 
-   不採用 `allowUnsafePathPattern: "true"` 讓寫法與 kind 完全相同，因為那會關掉上游的路徑穿越保護。
+   ~~不採用 `allowUnsafePathPattern: "true"` 讓寫法與 kind 完全相同，因為那會關掉上游的路徑穿越保護。~~ 已由下方修訂第 6 點取代。
 
 provisioner 的 manifest 建議放進 repo 並固定版本，不在初始化時從網路下載，避免同一份設定在不同時間裝到不同版本。
+
+### 修訂（2026-12-07）
+
+5. **kind 升級到 v0.33.0**（`dockerfiles/kind` 重新 build `r82wei/kind:v0.33.0`），沿用 kind 節點映像內建的 provisioner，設定方式不變（patch `local-path-config`）。
+   - kind v0.33.0 的預設節點是 `kindest/node:v1.37.0`，內建的 `kindest/local-path-provisioner` 由上游 v0.0.34 build，**也有 v0.0.33 起的路徑檢查**。所以 kind 的 pathPattern 同樣加上結尾的 `/`，實際目錄不變
+   - 結尾的 `/` 對舊版 provisioner 也沒有影響（路徑經正規化），`KIND_IMAGE` 仍是 v0.27.0 的 workspace 用同一份腳本照常運作
+   - `KIND_IMAGE` 寫在 workspace 的 `kde.env`（進版控），既有 workspace 不會自動升級；只有新 workspace 預設 v0.33.0，既有 workspace 要手動修改 `KIND_IMAGE`
+   - 不改用 k3d 那份 rancher manifest 覆蓋 kind 內建的 provisioner：kind 內建的版本與節點映像一起測試、映像預先載入、建立叢集不需要另外拉取
+
+6. **`allowUnsafePathPattern` 依 ADR-0004 決定**：預設 pathPattern（`<ns>/<pvc>/`）不開啟，保留上游的路徑穿越保護；只有環境設定了 ADR-0004 的 `PV_DIR`（PV 放在 `<ns>/<PV_DIR>/<pvc>/`）時才開啟。
+   - 這個檢查要求路徑以 `<ns>/<pvc>/` 開頭，任何把 PV 放在其他位置的 pattern 都會被擋，不開啟就無法做到 ADR-0004 的配置（2026-12-07 以 k3d 叢集實測）
+   - 這個檢查防的是 pathPattern 使用 PVC 的 annotation 或 label 這類由建立 PVC 的人填寫的欄位，被填入 `..` 而指到其他目錄。kde 的 pattern 只用 namespace 與 PVC 名稱（Kubernetes 不允許含 `/` 或為 `..`），加上 kde 檢查過的 `PV_DIR`（相對路徑、不含 `..`），關閉後不會出現路徑穿越
+   - 限制：pathPattern 不可以加入 annotation 或 label，否則必須重新評估
 
 ## 考慮過的選項
 
@@ -86,6 +99,8 @@ provisioner 的 manifest 建議放進 repo 並固定版本，不在初始化時�
 - 既有 k3d 環境中以 `Retain` 建立的 PV，以及已經 `Released` 的 PV，在重建後隨舊叢集一起消失，不需要另外處理
 - 使用者若有自訂的 `environments/<env>/k3d-config.template.yaml`，裡面不會有 `--disable=local-storage`。安裝流程要偵測內建的 local-storage 是否仍然啟用，若是則報錯並說明要加上的設定，**不可以在兩個 provisioner 同時存在的狀態下繼續**
 - kde 要自己維護 k3d 這邊 local-path-provisioner 的版本
+- （修訂）kind 與 k3d 的 provisioner 版本不同（kind 內建的 v0.0.34、k3d 的 v0.0.38）。ADR-0004 改寫 `setup` 腳本要在兩邊各自驗證
+- （修訂）kind v0.33.0 的 Kubernetes 從 v1.32 跳到 v1.37，ingress-nginx 等預設服務要一併驗證
 
 ## 驗證方式
 
@@ -95,3 +110,16 @@ provisioner 的 manifest 建議放進 repo 並固定版本，不在初始化時�
 2. `kde proj undeploy` 後，PV 物件被刪除，主機上的資料目錄保留
 3. 同第 1 項的方式重啟後，`local-path-config` 的 teardown 仍是略過刪除
 4. `kubectl get sc` 只有一個 `local-path`，`kube-system` 內沒有 k3s 內建的 local-path-provisioner
+
+kind（修訂）以實際的 `kde start` 建立環境，確認：
+
+5. 以 `r82wei/kind:v0.33.0` 建立叢集，ingress-nginx 正常
+6. 部署有 PVC 的專案，目錄建立在 `namespaces/<ns>/<pvc>/`（與升級前相同）；`kde proj undeploy` 後 PV 物件刪除、資料目錄保留
+7. 對節點容器 `docker restart` 後，新的 PVC 能夠建立，teardown 仍是略過刪除
+8. 以舊的 `r82wei/kind:v0.27.0` 搭配結尾有 `/` 的 pathPattern，第 6 項的結果不變
+
+第 5–8 項已於 2026-12-07 以暫時的 kind 叢集實測通過（照 `start_kind` 的步驟手動執行，本機 build 的 `r82wei/kind:v0.33.0`）：
+
+- v0.33.0：節點 `kindest/node:v1.37.0`，provisioner `kindest/local-path-provisioner:v20260820-69b56db7`；ingress-nginx chart 4.15.1（controller v1.15.1）正常，實際經 Ingress 存取成功
+- 拿掉結尾 `/` 的 StorageClass 會失敗：`pathPattern must start with {{ .PVC.Namespace }}/{{ .PVC.Name }}/: default/pvc-noslash`
+- v0.27.0（provisioner `v20250214-acbabc1a`）加上結尾 `/` 後，目錄仍是 `namespaces/<ns>/<pvc>/`
