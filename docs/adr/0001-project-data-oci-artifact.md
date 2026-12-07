@@ -1,7 +1,7 @@
 # ADR-0001：以 OCI artifact 保存與搬移專案的 data
 
-- **狀態**：已接受（2026-12-04）
-- **範圍**：data 怎麼保存、怎麼搬到另一台 VM。k3d 的儲存設定另見 [ADR-0002](0002-k3d-own-local-path-provisioner.md)（位於分支 `docs/k3d-local-path-adr`）。
+- **狀態**：已接受（2026-12-04）；決策 4、9 由 [ADR-0004](0004-pv-volumes-dir-with-code-links.md) 修訂（2026-12-07，只適用於設定了 `PV_DIR` 的環境）
+- **範圍**：data 怎麼保存、怎麼搬到另一台 VM。k3d 的儲存設定另見 [ADR-0002](0002-k3d-own-local-path-provisioner.md)。
 - **實作計畫**：[`docs/superpowers/plans/2026-12-04-project-data.md`](../superpowers/plans/2026-12-04-project-data.md)
 
 ## 背景
@@ -74,6 +74,8 @@ workspace 的 `.gitignore` 以 `environments/*/namespaces/*/*/` 把所有子目�
 ### 什麼是 data
 
 4. **data 是專案 namespace 中的 PVC，以叢集為準**。存檔時向叢集查詢該 namespace 的 PVC 清單，每個 PVC 對應專案目錄下同名的子目錄。不以「專案目錄下有哪些子目錄」來推測：快取、建置產出等非 PVC 的目錄會被誤判成 data。
+
+   **修訂（ADR-0004）**：環境設定了 `PV_DIR` 時，所有 PV 都在 `<專案>/<PV_DIR>/` 底下，該目錄內的**實體目錄就是 data，symlink 是 code**，再扣除 `KDE_DATA_EXCLUDE`，不需要查詢叢集。上面「推測會誤判」的問題在這個配置下不存在，因為 `<PV_DIR>/` 裡只有 PV。未設定 `PV_DIR` 的環境維持本決策原本的做法。
 5. **PVC 對應的目錄本身是 git repo（有 `.git`），就是 code，不保存**。不依賴 `REPO_DIR` 或 `GIT_REPO_URL` 等設定，專案有多個 repo 時也能全部認出來。
 6. **使用者以黑名單 `KDE_DATA_EXCLUDE` 排除不想保存的 PVC**，不提供白名單。data 就是 PVC，所以需要調整的只會是「某個 PVC 不想保存」（例如當快取用的 PVC）。兩者出錯時的後果不同：chart 之後新增了 PVC 而使用者忘了更新設定時，白名單會**無聲地少存**，直到在別處還原才發現資料缺了一塊；黑名單最壞只是存檔變大，資料仍然完整。
 7. **執行時印出判定結果**：會保存哪些目錄，以及專案目錄下每個沒被保存的子目錄與理由（是 code、在 `KDE_DATA_EXCLUDE` 中、不是 PVC）。判定錯誤時，使用者能在當下發現。
@@ -102,6 +104,16 @@ workspace 的 `.gitignore` 以 `environments/*/namespaces/*/*/` 把所有子目�
    要先部署，是因為 PVC 清單只能從叢集查詢（決策 4）；要先 undeploy 再存檔，是為了讓 data 處於一致的狀態。local-path 的 teardown 已改成不刪資料，undeploy 之後 PVC 目錄仍在。
 
    查詢、undeploy、存檔連續執行還有另一個目的：確保 manifest 記錄的 code commit，就是剛才實際在跑這份 data 的 code。如果 undeploy 和存檔之間切換了分支，記到的 commit 就會跟 data 對不上（例如 data 已經被另一個分支的 migration 改過）。
+
+   **修訂（ADR-0004）**：設定了 `PV_DIR` 的環境不需要查詢 PVC（見決策 4 的修訂），流程簡化為：
+
+   | 原本的狀態 | 流程 | 結束時 |
+   |---|---|---|
+   | 專案在跑 | 詢問 → undeploy → 存檔 | deploy |
+   | 環境在跑，專案沒在跑 | 直接存檔 | 維持未部署 |
+   | 環境沒在跑 | 直接存檔 | 維持停止 |
+
+   專案沒在跑時，data 已經處於一致的狀態，不必為了查詢 PVC 而啟動環境與部署。專案在跑時仍要先 undeploy，理由與上面相同。未設定 `PV_DIR` 的環境維持原本的流程。
 
 ### 存放：先存本機，push 是選擇性的
 

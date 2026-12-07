@@ -2,7 +2,7 @@
 
 - **狀態**：已接受（2026-12-04）
 - **範圍**：`kde reset <env>` 的行為，以及 `kde init` 建立 git repo。
-- **相關**：[ADR-0001](0001-project-data-oci-artifact.md)（`.gitignore` 決定定義與狀態，位於分支 `docs/project-snapshot-adr`）；`docs/requirements/09-gaps.md` 的 GAP-12、GAP-14、GAP-20。
+- **相關**：[ADR-0001](0001-project-data-oci-artifact.md)（`.gitignore` 決定定義與狀態）；`docs/requirements/09-gaps.md` 的 GAP-12、GAP-14、GAP-20。
 
 ## 背景
 

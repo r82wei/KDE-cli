@@ -1,8 +1,8 @@
 # ADR-0004：PV 集中到專案的 `volumes/` 目錄，code repo 以 symlink 掛入
 
-- **狀態**：提議（2026-12-07）
+- **狀態**：已接受（2026-12-07）
 - **範圍**：kind / k3d 環境的 local-path StorageClass、PV 在主機上的位置，以及 code repo 如何以 PV 掛進 Pod。外部 K8s（`ENV_TYPE=k8s`）不受影響。
-- **相關**：[ADR-0001](0001-project-data-oci-artifact.md)（`kde proj data`）、ADR-0002（k3d 自帶 local-path-provisioner、kind 升級到 v0.33.0，位於分支 `docs/k3d-local-path-adr`）、[ADR-0003](0003-reset-restore-to-committed-state.md)（`kde reset`）
+- **相關**：[ADR-0001](0001-project-data-oci-artifact.md)（`kde proj data`）、[ADR-0002](0002-k3d-own-local-path-provisioner.md)（k3d 自帶 local-path-provisioner、kind 升級到 v0.33.0）、[ADR-0003](0003-reset-restore-to-committed-state.md)（`kde reset`）
 
 ## 背景
 
@@ -63,6 +63,18 @@ hot reload 就是利用這一點：`deploy.sh` 建立一個**與 code repo 目�
 - **helper pod 的掛載方式與 kind 相同**：只掛 `VOL_DIR` 的上一層。只建 link 時同樣失敗，錯誤訊息不同（`mkdir: can't create directory ...: No such file or directory`，busybox 版本不同），原因相同
 - 加上 `allowUnsafePathPattern` 並改寫 `setup` 腳本後，上表 6 項全部 ✅。kubelet 以 hostPath 掛載 `/var/lib/rancher/k3s/storage/<ns>/volumes/<repo>`，會順著相對 link 掛到 repo
 
+**kind v0.33.0 實測**（2026-12-07，節點 `kindest/node:v1.37.0`，內建 provisioner `kindest/local-path-provisioner:v20260820-69b56db7`，由上游 v0.0.34 build）：結果與 k3d 相同。沒加 `allowUnsafePathPattern` 時被路徑檢查擋下；只建 link、不改 `setup` 時錯誤為 `File exists`；兩者都處理後上表 6 項全部 ✅。kind 改過的 ConfigMap 在節點 `docker restart` 後不會被還原。
+
+**上一層目錄的擁有者**（2026-12-07，kind v0.33.0，主機使用者 uid 1000）：helper pod 以 hostPath（`type: DirectoryOrCreate`）掛 PV 的上一層，這一層不存在時由 kubelet 建立。
+
+| 情況 | 自動建立的上一層 | 主機使用者能否在裡面建檔、建 link |
+|---|---|---|
+| 新配置，`volumes/` 不存在 | `volumes/`：root、0755 | ❌ Permission denied |
+| 新配置，使用者已建好 `volumes/` | 維持使用者擁有，不會被改 | ✅ |
+| 舊配置，`namespaces/<ns>/` 不存在 | `<ns>/`：root、0755 | ❌（既有問題） |
+
+PV 目錄本身（`<pvc>/`）由 `setup` 的 `mkdir -m 0777` 建立，三種情況都是 root、0777，使用者可以寫入。
+
 ## 決策
 
 ### PV 的位置
@@ -96,6 +108,8 @@ hot reload 就是利用這一點：`deploy.sh` 建立一個**與 code repo 目�
    - 部署設定 repo（只有 pipeline 讀）也會有 link，但沒有 PVC 使用，不影響任何東西
 
 8. **建 link 的時機是每次部署前，以及 pipeline 的每個 stage 開始前**。kde 不知道使用者何時 clone，只要部署時 repo 已存在即可；在 pipeline 內 clone 的情況，也會在下一個 stage 前補上。
+   - **建 link 之前，先以使用者身分 `mkdir -p <PV_DIR>`**。否則第一個 PVC 建立時，kubelet 會把 `<PV_DIR>` 建成 root 擁有、0755，之後 kde 無法在裡面建 link，使用者也無法手動搬移資料（見上方「上一層目錄的擁有者」）
+   - 已經被建成 root 擁有的 `<PV_DIR>`，kde 無法自行修正，提示使用者以 `sudo chown` 改回，或刪除後重新部署
 
 9. **`<PV_DIR>/<repo>` 已經是實體目錄時**（先部署、後 clone）：
    - 空目錄：換成 link，並提示需要 redeploy 才會掛到 code
@@ -106,7 +120,7 @@ hot reload 就是利用這一點：`deploy.sh` 建立一個**與 code repo 目�
 ### 對其他功能的影響
 
 11. **判定 data 的規則**（新配置下）：`<PV_DIR>/` 底下的**實體目錄是 data，symlink 是 code**，再扣除 `KDE_DATA_EXCLUDE`。不需要查詢叢集。舊配置維持 ADR-0001 的做法（查詢叢集的 PVC 清單）。
-12. **`kde proj data`**：目前遇到 symlink 會中止存檔，改為略過 symlink（視為 code）。新配置下，環境沒在跑時可以直接打包，不必啟動環境、部署再 undeploy。ADR-0001 決策 4、9 需要對應修訂。
+12. **`kde proj data`**：目前的判定先檢查 `<目錄>/.git`，這個檢查會順著 link，所以指向 git repo 的 link 已經被視為 code 而略過；只有指向非 git 目錄的 link 會中止存檔，這個行為維持不變。新配置下，判定、打包、還原的位置都改成 `<專案>/<PV_DIR>/<pvc>`，存檔內的路徑仍是 `<pvc>/...`，與配置無關，所以兩種配置的存檔可以互相還原。舊配置（未設定 `PV_DIR`）維持現有行為。新配置下，環境沒在跑時可以直接打包，不必啟動環境、部署再 undeploy。ADR-0001 決策 4、9 已對應修訂。
 13. **`kde reset`**：新配置下，「有 data 的專案」由 `<PV_DIR>/` 的實體目錄決定，不再推測。刪除 `<PV_DIR>/` 時 `rm -rf` 不會跟著 symlink 刪到 repo，repo 依 ADR-0003 原本的規則處理。
 
 ## 考慮過的選項
@@ -140,6 +154,5 @@ hot reload 就是利用這一點：`deploy.sh` 建立一個**與 code repo 目�
 
 ## 未決事項
 
-1. kind v0.33.0（內建 provisioner 由上游 v0.0.34 build）的 symlink 實測。k3d（v0.0.38）已於 2026-12-07 實測通過
-2. 既有環境要改用新配置時，是否提供搬移指令（目前決定不自動搬移）
-3. 不在 workspace 裡的 chart（從 registry 拉取）是否有寫死 `/opt/local-path-provisioner/...`，無法逐一檢查，只能在文件中提醒
+1. 既有環境要改用新配置時，是否提供搬移指令（目前決定不自動搬移）
+2. 不在 workspace 裡的 chart（從 registry 拉取）是否有寫死 `/opt/local-path-provisioner/...`，無法逐一檢查，只能在文件中提醒

@@ -401,7 +401,7 @@ kde proj data -h
 **限制**
 
 - 只支援 kind / k3d 環境。外部 K8s（`ENV_TYPE=k8s`）的 PVC 不在 workspace 裡，直接報錯
-- k3d 在 [ADR-0002](../adr/0002-k3d-own-local-path-provisioner.md)（位於分支 `docs/k3d-local-path-adr`）實作之前，undeploy 再 deploy 時可能無法建立新的 PVC，存檔流程不可靠
+- 這個版本之前建立的 k3d 環境，要先執行一次 `kde restart <env>` 套用 [ADR-0002](../adr/0002-k3d-own-local-path-provisioner.md) 的儲存設定；否則主機或 Docker 重啟後，undeploy 再 deploy 時可能無法建立新的 PVC，存檔流程不可靠
 
 **什麼是 data**
 
