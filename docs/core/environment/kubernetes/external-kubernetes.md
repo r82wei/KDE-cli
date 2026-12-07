@@ -86,7 +86,7 @@ kde remove <env_name>
 ```
 
 **注意**：
-- 外部 K8s 環境不支援 `kde stop`、`kde restart`、`kde reset`
+- 外部 K8s 環境不支援 `kde stop`、`kde restart`、`kde reset`（`kde reset` 會直接拒絕執行：叢集不在本機，而且還原會刪掉你提供的 kubeconfig）
 - `kde remove` 只會刪除本地配置，不會影響遠端集群
 
 ### Kubernetes 資源操作

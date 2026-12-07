@@ -78,7 +78,7 @@ TTY and nobody to answer prompts, so some commands fail at once
 - **These need a human at a terminal — give the user the exact command instead of running
   it:** `kde start` / `create` / `restart` (kind and k3d; cluster creation needs a TTY, asks
   for two ports on a new environment, and `start` ends by opening K9s), `kde load-image`,
-  `kde proj create`, `kde reset`, `kde code-server` (asks for a password), `kde k9s`,
+  `kde proj create`, `kde code-server` (asks for a password), `kde k9s`,
   `kde dashboard`, `kde telepresence`, `kde openclaw onboard`.
 
 The full lists, the flags for each command, and what to do when the command you need is
@@ -320,7 +320,7 @@ kde restart [env_name]    # stop + start: rebuilds the cluster, then opens K9s
 kde status [json]         # show all environment status
 kde use <env_name>        # switch active environment
 kde rm <env_name>         # delete the environment directory and all its projects
-kde reset [env_name]      # wipe an environment's cluster config (interactive, 2 prompts)
+kde reset [env_name]      # restore environments/<env>/ to the committed state (needs a git workspace; not for k8s)
 ```
 
 **A stopped environment has no cluster.** `kde stop` removes the cluster containers, and
@@ -329,6 +329,39 @@ config, PKI, and `namespaces/` (project files and PVC data). `kde start` builds 
 cluster and reruns the default-service install and `init.sh`, so every project has to be
 deployed again afterwards. `kde restart` fails if the environment is not running — use
 `kde start` then.
+
+`kde reset <env>` restores `environments/<env>/` to what the workspace commit contains, as if freshly
+cloned. Git decides what is a definition (committed: `k8s.env`, `init.sh`, `project.env`, scripts) and
+what is state (ignored: kubeconfig, PKI, `.env`, PVC data, code repos). It refuses external `k8s`
+environments and workspaces that are not git repos. Without `-y` it shows a preview (including code repos
+with uncommitted or unpushed work) and asks per category; with no TTY it refuses unless `-y` is given.
+
+### Saving and restoring project data (`kde proj data`)
+
+`kde proj data` saves a project's **data** — the contents of its PVC directories — so the same system can
+be reproduced later or on another VM with the same workspace. Code and environment are pinned by git;
+this covers what git cannot. kind / k3d only.
+
+```bash
+kde proj data <project> save -y [--push] [-t <tag>]   # save to <workspace>/.kde-data/<env>/<project>/
+kde proj data <project> push [<tag>]                  # push to $KDE_DATA_REPOSITORY, writes data.env
+kde proj data <project> list [--remote]
+kde proj data <project> restore [<tag>|<ref>] [-f]    # no argument: the KDE_DATA_REF in data.env
+kde proj data <project> delete <tag> -y               # delete one local save (registry untouched); -y required without a TTY
+```
+
+- What counts as data comes from the cluster's PVC list; a PVC directory that is a git repo is code and is
+  skipped. `KDE_DATA_EXCLUDE` (comma-separated, in `project.env`) skips more. The command prints what it
+  will save and why each other directory is ignored — read that output and tell the user.
+- **`save` stops the service.** If the project is running it undeploys, saves and redeploys; if it is not
+  deployed (or the environment is not running) it deploys (and starts the environment) first, then puts
+  everything back as it was. Confirm with the user before running it. Without a TTY it needs `-y`.
+- `restore` refuses while the project is running — run `kde proj undeploy <project>` first (confirm with the
+  user). Non-empty target directories need `-f`, which renames them to `<dir>.bak-<timestamp>`. Then
+  `kde proj deploy <project>`.
+- After `push`, tell the user to commit the project's `data.env` (it holds `repository@sha256:...`).
+- `save` refuses when the workspace is a git repo and `.kde-data` is not ignored; the fix is adding
+  `/.kde-data` to the workspace `.gitignore`.
 
 ### Destructive commands — confirm with the user first
 
@@ -340,7 +373,11 @@ None of these ask for confirmation, so the check has to come from you:
 | `kde proj rm <project>` | Undeploys (when the environment is running), then deletes the project directory including the source checkout. |
 | `kde proj pull <project> -f` | Deletes the repo directory and clones again. Uncommitted and unpushed work is gone. Plain `pull` refuses when there are uncommitted changes — do not reach for `-f` to get past that. |
 | `kde stop [env]` | The cluster and everything deployed in it (see above). |
+| `kde reset <env> -y [--untracked] [--modified]` | Stops the environment, then deletes everything git ignores under `environments/<env>/`: kubeconfig, PKI, `.env` (ports), PVC data and **every project's code repo, even with unpushed commits**. `--untracked` also deletes files never `git add`ed; `--modified` reverts uncommitted edits to tracked files. Without `-y` it previews and asks, so it cannot run without a TTY. To keep PVC data, run `kde proj data <project> save` first (saves go to `.kde-data/`, which reset does not touch). |
 | `kde proj undeploy` with no `undeploy.sh` (kind / k3d) | Deletes the whole namespace. |
+| `kde proj data <project> save -y` | Stops the service while saving (undeploy, then redeploy); may start the environment and deploy first, then undo that. |
+| `kde proj data <project> restore -f` | Replaces the PVC directories with the saved ones (old ones are renamed to `.bak-<timestamp>`, not deleted). |
+| `kde proj data <project> delete <tag> -y` | Deletes one local save under `.kde-data/` (layers shared with other saves are kept; the registry copy is untouched). A save that was never pushed cannot be recovered. |
 | `kde telepresence replace` | Stops the remote pod while the session is active. |
 | `kde cloudflare-tunnel … -d <domain>` | Deletes and recreates the tunnel of the same name and **overwrites the existing DNS record** for that domain. |
 

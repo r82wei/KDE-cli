@@ -55,6 +55,46 @@ else
 fi
 echo ""
 
+# 測試 3、4：exec_script_in_deploy_env 依有沒有終端機決定 -it 或 -i
+# （專案沒有 undeploy.sh 時，kde proj undeploy 用它刪 namespace；CI 沒有終端機）
+export KDE_DEPLOY_ENV_IMAGE="deploy-env:test" DOCKER_NETWORK="kind" KUBECONFIG="/tmp/kubeconfig"
+
+echo "測試 3：沒有終端機時 exec_script_in_deploy_env 只用 -i"
+echo "----------------------------------------------------"
+TOTAL_TESTS=$((TOTAL_TESTS + 1))
+output=$(exec_script_in_deploy_env "kubectl delete ns demo" < /dev/null 2>&1)
+echo "${output}"
+if echo "${output}" | grep -q -- "run --rm -i " && \
+   ! echo "${output}" | grep -q -- " -it " && \
+   echo "${output}" | grep -q "kubectl delete ns demo"; then
+    echo "✅ 通過：沒有終端機時不配置 TTY"
+    PASSED_TESTS=$((PASSED_TESTS + 1))
+else
+    echo "❌ 失敗：沒有終端機時仍配置 TTY"
+    FAILED_TESTS=$((FAILED_TESTS + 1))
+fi
+echo ""
+
+echo "測試 4：有終端機時 exec_script_in_deploy_env 使用 -it"
+echo "----------------------------------------------------"
+if command -v script >/dev/null 2>&1; then
+    TOTAL_TESTS=$((TOTAL_TESTS + 1))
+    K8S_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts/utils/environment" && pwd)/k8s.sh"
+    # script(1) 提供一個虛擬終端機
+    output=$(script -qec "bash -c 'source \"${K8S_SH}\"; docker() { echo \"DOCKER_ARGS: \$*\"; }; exec_script_in_deploy_env \"kubectl logs -f x\"'" /dev/null < /dev/null 2>&1 || true)
+    echo "${output}"
+    if echo "${output}" | grep -q -- "run --rm -it "; then
+        echo "✅ 通過：有終端機時配置 TTY"
+        PASSED_TESTS=$((PASSED_TESTS + 1))
+    else
+        echo "❌ 失敗：有終端機時沒有配置 TTY"
+        FAILED_TESTS=$((FAILED_TESTS + 1))
+    fi
+else
+    echo "略過：沒有 script(1)"
+fi
+echo ""
+
 echo "===== 測試完成 ====="
 echo "總測試數：${TOTAL_TESTS}"
 echo "通過：${PASSED_TESTS}"
