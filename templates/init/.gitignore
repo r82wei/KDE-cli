@@ -51,3 +51,7 @@ k9s/.data
 # 少了它會連 environments/*/namespaces/*/<repo>/.openclaw* 這種專案內的檔案
 # 一起忽略掉。加上之後只匹配 workspace 根目錄。
 /.openclaw*
+
+# kde proj data 的本機存檔（OCI layout，內容是 PVC 的資料，可能含客戶資料）
+# 前導斜線的理由同上：只匹配 workspace 根目錄。專案目錄下的 data.env 要進版控，不受影響。
+/.kde-data

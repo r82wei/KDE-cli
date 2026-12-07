@@ -303,9 +303,14 @@ is_port_valid() {
 }
 
 # kde-cli 使用
-# 在 deploy-env 容器中執行指令（使用 TTY 模式執行命令）
+# 在 deploy-env 容器中執行指令。
+# 有終端機時配置 TTY（-it），讓 logs -f、exec 等互動指令正常運作；
+# 沒有終端機時（CI、agent、kde proj data save -y）只用 -i，
+# 否則 docker 會以「the input device is not a TTY」直接失敗。
 exec_script_in_deploy_env() {
-    docker run --rm -it \
+    local tty_opts="-i"
+    [[ -t 0 ]] && tty_opts="-it"
+    docker run --rm ${tty_opts} \
     --net ${DOCKER_NETWORK} \
     -e KUBECONFIG=/.kube/config \
     -v ${KUBECONFIG}:/.kube/config \

@@ -31,6 +31,8 @@ non-interactive form below, or hand the command to the user.
 | Active environment / all environments | `kde current`, `kde ls`, `kde status`, `kde status json` |
 | Switch environment | `kde use <env>` |
 | Stop / remove an environment | `kde stop [env] [-f]`, `kde rm <env>` (both destructive, see SKILL.md) |
+| Reset an environment to the committed state | `kde reset <env> -y [--untracked] [--modified]` (destructive, see SKILL.md; `-y` alone keeps un-added and modified files) |
+| Save / push / restore project data | `kde proj data <project> save -y [--push]`, `push [<tag>]`, `list [--remote]`, `restore [<tag>\|<ref>] [-f]`, `delete <tag> -y` (save stops the service; restore needs the project undeployed — see SKILL.md) |
 | List projects / pods | `kde proj ls`, `kde proj pod <project>` |
 | Pod logs | `kde proj tail <project> <pod> [lines] --no-tty` |
 | Command in a pod | `kde proj pod-exec <project> <pod> --command "<cmd>"` |
@@ -69,9 +71,8 @@ These have no flag that removes the TTY requirement.
 | `kde start`, `kde create` (kind / k3d) | Cluster creation and the default-service install run `docker run -it`. `start` then opens K9s. A new environment also asks for two ports. |
 | `kde restart` | Runs `kde stop` then `kde start` |
 | `kde load-image` | `docker run -it` |
-| `kde proj undeploy` | No `--no-tty` flag. Use `kde proj pipeline <project> --only undeploy --no-tty` when the project has an `undeploy.sh`. Without that script the default action (delete the namespace) runs with `-it`. |
-| `kde proj redeploy --no-tty` on a project with no `undeploy.sh` | Same default action, same `-it` |
-| `kde proj rm <project>` while the environment is running | Undeploys first, as above |
+| `kde proj undeploy` on a project **with** an `undeploy.sh` | No `--no-tty` flag; the pipeline stage runs with `-it`. Use `kde proj pipeline <project> --only undeploy --no-tty` instead. (Without `undeploy.sh` the default action — delete the namespace — works without a TTY.) |
+| `kde proj rm <project>` while the environment is running, project has an `undeploy.sh` | Undeploys first, as above |
 | `kde k9s`, `kde dashboard`, `kde headlamp` (no `-d`), `kde expose` (no `-d`) | Interactive tools / foreground containers |
 | `kde exec`, `kde proj exec`, `kde proj pod-exec` without `--command` | Interactive shells |
 | `kde proj pipeline --shell` | Interactive shell per stage |
@@ -87,7 +88,8 @@ These have no flag that removes the TTY requirement.
 | `kde proj link`, `kde projects link` | Directory path |
 | `kde proj ingress` | Domain, service, port |
 | `kde projects fetch`, `kde projects pull` | Per project: download the repo or not |
-| `kde reset` | Two confirmations, no `-f` |
+| `kde reset` (without `-y`) | Confirms deleting ignored state, then whether to delete un-added files and revert modified tracked files. With no TTY it exits 1 at once instead of waiting |
+| `kde proj data <p> save` (without `-y`) | Confirms stopping the service (or starting the environment and deploying). With no TTY it exits 1 at once; afterwards it never prompts about pruning or pushing (it only warns) |
 | `kde code-server` | Password, every time; no flag or environment variable replaces it |
 | `kde ngrok service` / `pod` | Namespace, resource, port; the token on first use |
 | `kde cloudflare-tunnel` | Anything not passed as a flag (`-n`, `-s`, `--pod`, `-p`, `-u`, `-d`); a custom domain needs a browser login on first use |

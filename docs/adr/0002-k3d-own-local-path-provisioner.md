@@ -95,7 +95,7 @@ provisioner 的 manifest 建議放進 repo 並固定版本，不在初始化時�
 
 **負面與遷移**
 
-- `--disable` 是建立叢集時的參數，**既有的 k3d 環境必須重建才會套用**。因為 `kde stop` 會刪除節點容器，升級後執行一次 `kde restart`（或 `kde stop` 再 `kde start`）就會以新設定重建叢集，主機上的資料目錄不受影響，重新部署即可。`kde reset` 並保留 namespaces 也可以，但會刪掉環境的 `.env`，port 等設定要重新輸入。這需要寫進升級說明
+- `--disable` 是建立叢集時的參數，**既有的 k3d 環境必須重建才會套用**。因為 `kde stop` 會刪除節點容器，升級後執行一次 `kde restart`（或 `kde stop` 再 `kde start`）就會以新設定重建叢集，主機上的資料目錄不受影響，重新部署即可。不要用 `kde reset`：ADR-0003 之後它會刪除被 ignore 的 PVC 資料與 code repo。這需要寫進升級說明
 - 既有 k3d 環境中以 `Retain` 建立的 PV，以及已經 `Released` 的 PV，在重建後隨舊叢集一起消失，不需要另外處理
 - 使用者若有自訂的 `environments/<env>/k3d-config.template.yaml`，裡面不會有 `--disable=local-storage`。安裝流程要偵測內建的 local-storage 是否仍然啟用，若是則報錯並說明要加上的設定，**不可以在兩個 provisioner 同時存在的狀態下繼續**
 - kde 要自己維護 k3d 這邊 local-path-provisioner 的版本

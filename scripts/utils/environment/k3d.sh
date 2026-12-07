@@ -20,15 +20,19 @@ stop_k3d() {
     exit_if_env_not_exist ${ENV_NAME}
     load_enviroment_env ${ENV_NAME}
     exit_if_env_not_running ${ENV_NAME}
-    containers=$(get_k3d_containers ${ENV_NAME}) 
+    containers=$(get_k3d_containers ${ENV_NAME})
+    # rm 一律帶 -v，一併刪除節點容器的匿名 volume（k3s 映像宣告的
+    # /var/lib/cni、/var/lib/kubelet、/var/lib/rancher/k3s、/var/log）。
+    # kde start 每次都會重建叢集，舊節點的匿名 volume 不會再被使用，
+    # 不刪就會在每次 stop 後殘留。具名 volume（例如 k3d-<env>-images）不受 -v 影響。
     if [[ "$2" == "-f" || "$2" == "--force" ]]; then
         echo "強制刪除 k8s 容器: ${containers}"
-        docker rm -f ${containers}
+        docker rm -f -v ${containers}
     else
         echo "停止 k8s 容器: ${containers}"
         docker stop ${containers}
         echo "刪除 k8s 容器: ${containers}"
-        docker rm ${containers}
+        docker rm -v ${containers}
     fi
 }
 

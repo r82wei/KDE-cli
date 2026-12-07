@@ -16,8 +16,8 @@ fi
 # 檢查環境是否存在
 exit_if_env_not_exist ${1:-${CUR_ENV}}
 
-# 關閉環境
-kde stop ${1:-${CUR_ENV}} $2
+# 關閉環境（run_kde 定義在 kde.sh，確保用的是同一份 kde，而不是 PATH 上的版本）
+run_kde stop ${1:-${CUR_ENV}} $2
 
 # 啟動環境
-kde start ${1:-${CUR_ENV}}
+run_kde start ${1:-${CUR_ENV}}

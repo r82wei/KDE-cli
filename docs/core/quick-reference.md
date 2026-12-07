@@ -5,7 +5,7 @@
 ### 基礎指令
 
 ```bash
-# 初始化 KDE 環境
+# 初始化 KDE workspace（不是 git repo 時會執行 git init，不建立 commit）
 kde init
 
 # 列出所有環境
@@ -44,9 +44,22 @@ kde status [json]
 kde remove <env_name>
 kde rm <env_name>
 
-# 重置環境
-kde reset [env_name]
+# 重置環境：把 environments/<env>/ 還原成 workspace 目前 commit 的樣子（需為 git repo，不支援外部 K8s）
+kde reset [env_name]                         # 預覽後逐類詢問
+kde reset [env_name] -y                      # 不詢問，只刪除被 ignore 的狀態（非互動必須帶 -y）
+kde reset [env_name] -y --untracked          # 一併刪除還沒 git add 的檔案
+kde reset [env_name] -y --modified           # 一併把被修改的已追蹤檔案還原成 commit 的版本
 ```
+
+**`kde reset` 的三類處理**（環境在執行中會先停止）：
+
+| 類別 | 例子 | 處理 |
+|---|---|---|
+| 被 ignore 的狀態 | kubeconfig、pki、`.env`、`kind-config.yaml`、PVC 資料、專案的 code repo | 刪除（在容器內以 root 執行） |
+| 還沒 `git add` 的檔案 | 剛寫好的 `deploy.sh`、新專案的 `project.env` | 詢問；`--untracked` 直接刪除 |
+| 已追蹤但與 commit 不同 | 改過但還沒 commit 的 `project.env`、`values.yaml` | 詢問；`--modified` 以 `git restore` 還原 |
+
+預覽會警告救不回來的東西：有未 commit 或未 push 修改的 code repo（只比對本機的 remote-tracking ref，不 fetch）、PVC 資料（並列出可能有 PVC 資料的專案，提示先執行 `kde proj data <project> save`；存檔在 `.kde-data/`，reset 不會刪除）、`.env` 裡的 port 等本機設定。`-y` 不詢問：第二、三類保留，除非另外帶 `--untracked`、`--modified`。stdin 不是終端又沒帶 `-y` 時直接拒絕，不等待輸入。
 
 ### 環境選項說明
 
@@ -201,6 +214,41 @@ kde project pod-exec <project_name> [pod_name]
 kde project pod-exec <project_name> <pod_name> --command "<script>"   # 非互動式執行指定指令（AI agent 適用）
 kde project pod-exec -h                                               # 查看詳細說明
 ```
+
+### 專案 data（PVC 資料）的保存與還原
+
+只支援 kind / k3d。data 以叢集上的 PVC 為準，PVC 對應的目錄是 git repo 時當成 code，不保存。
+
+```bash
+# 存檔到本機 .kde-data/<env>/<project>/（會依原本的狀態停止服務，或先啟動環境並部署；結束後回到原本的狀態）
+kde proj data <project_name> save                 # 詢問後執行（非互動必須帶 -y）
+kde proj data <project_name> save -y --push       # 不詢問，存完直接推到 registry
+kde proj data <project_name> save -t bug-1234     # 自訂 tag（預設為時間戳）
+
+# 推送本機的存檔到 KDE_DATA_REPOSITORY（預設最新一份），寫入專案目錄的 data.env（要 commit）
+kde proj data <project_name> push [<tag>]
+
+# 還原（專案必須沒在跑，請先 kde proj undeploy）；先找本機，沒有才從 registry 拉
+kde proj data <project_name> restore                         # 依 data.env 的 KDE_DATA_REF
+kde proj data <project_name> restore <tag>                   # 本機的 tag
+kde proj data <project_name> restore <repo>@sha256:<digest>  # registry 上的存檔
+kde proj data <project_name> restore <tag> -f                # 目標目錄非空時，舊目錄改名為 .bak-<時間戳>
+
+# 列出存檔
+kde proj data <project_name> list                 # 本機（標示已推送、長期保留、data.env 引用的那份）
+kde proj data <project_name> list --remote        # registry 上的 tag
+
+# 刪除一份本機存檔（不動 registry）；非互動環境要帶 -y
+kde proj data <project_name> delete <tag> [-y]
+```
+
+| 設定 | 位置 | 說明 |
+|---|---|---|
+| `KDE_DATA_REPOSITORY` | `kde.env`（可在 `project.env` 覆寫） | 推送的 registry，例如 `registry.example.com/kde-data`，沒有預設值 |
+| `KDE_DATA_EXCLUDE` | `project.env` | 不保存的 PVC，逗號分隔（只有黑名單） |
+| `KDE_DATA_KEEP` | `kde.env` / `project.env` | 本機保留份數（預設 5），超過時逐一詢問刪除或長期保留；非互動環境只警告，用 `delete <tag> -y` 清理 |
+
+workspace 的 `.gitignore` 必須有 `/.kde-data`（既有 workspace 請手動加上），否則 `save` 會拒絕。pipeline 部署時不可以再次 init 或 seed。詳見 [專案文件](./project.md)。
 
 ## 開發工具
 
@@ -861,7 +909,7 @@ kde start <env_name>
 ### 環境清理
 
 ```bash
-# 重置環境（保留 namespaces）
+# 重置環境：還原成 workspace 目前 commit 的樣子（PVC 資料與 code repo 一併清除，專案定義保留）
 kde reset <env_name>
 
 # 完全移除環境
@@ -949,6 +997,7 @@ kde init                           # 初始化
 kde start <env> [kind|k3d|k8s]    # 建立/啟動
 kde use <env>                      # 切換
 kde status                         # 查看狀態
+kde reset <env> [-y]               # 還原成 commit 的樣子
 kde rm <env>                       # 移除
 ```
 

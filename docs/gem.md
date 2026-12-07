@@ -181,7 +181,7 @@ kde list / kde ls                  # 列出所有環境
 kde status                         # 查看環境狀態
 kde stop [env]                     # 停止環境
 kde restart [env]                  # 重啟（執行 init.sh）
-kde reset [env]                    # 重置（保留配置，重建集群）
+kde reset [env] [-y]               # 還原成 workspace commit 的樣子（刪除被 ignore 的狀態，需為 git repo）
 kde remove / kde rm [env]          # 移除環境
 
 # 專案管理

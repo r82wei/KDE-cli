@@ -102,8 +102,8 @@ kde restart [env_name]
 # 刪除 K3D 環境
 kde remove <env_name>
 
-# 重置 K3D 環境（保留配置）
-kde reset [env_name]
+# 重置 K3D 環境：還原成 workspace 目前 commit 的樣子（需為 git repo，詳見 workspace.md）
+kde reset [env_name] [-y] [--untracked] [--modified]
 
 # 切換到 K3D 環境
 kde use <env_name>
@@ -571,10 +571,9 @@ kde restart <env_name>          # 等同 kde stop + kde start
 kde proj deploy <project>
 ```
 
-也可以用 `kde reset`，在「是否要保留 namespaces」時回答 `y`，再以 `kde start <env_name> k3d` 重新建立
-（`kde reset` 會刪除 `.env`，API server / Ingress port 要重新輸入）。
+不要用 `kde reset` 遷移：它會刪除被 ignore 的狀態，包括 PVC 資料與 code repo。
 
-不論哪種方式：
+遷移後：
 - **PVC 資料保留**：資料在主機的 `environments/<env_name>/namespaces/<namespace>/<pvc>/`，重新部署後同名的 PVC 會掛回同一個目錄
 - **叢集內的物件不保留**：舊叢集的 Deployment、Secret、PV 等都會隨節點容器刪除，需要重新部署。舊版以 `Retain` 建立、
   或已經是 `Released` 的 PV 也一起消失，不需要另外處理
