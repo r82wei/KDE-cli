@@ -4,7 +4,10 @@
 kubectl patch configmap local-path-config -n local-path-storage --type merge -p '{"data": {"config.json": "{\n  \"sharedFileSystemPath\": \"/opt/local-path-provisioner\"\n}"}}'
 kubectl patch configmap local-path-config -n local-path-storage --type merge -p '{"data":{"teardown":"#!/bin/sh\nset -eu\necho \"[INFO] Skipping data deletion for ${VOL_DIR}\"\ntrue"}}'
 kubectl -n local-path-storage rollout restart deployment local-path-provisioner
-kubectl wait --for=condition=ready pod -l app=local-path-provisioner -n local-path-storage --timeout=300s
+# 用 rollout status 而不是 kubectl wait pod：rollout restart 之後新的 Pod 可能還沒建立，
+# kubectl wait 會直接回報 no matching resources found 而不等待（kind v0.33.0 上實際發生）。
+# rollout status 會等到新版本的 Pod 全部就緒。
+kubectl -n local-path-storage rollout status deployment/local-path-provisioner --timeout=300s
 
 # Install local-path storage class
 kubectl apply -f - <<EOF
