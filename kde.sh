@@ -202,7 +202,7 @@ fi
 
 # 設定預設 kde 預設 image 環境變數
 if [[ -z ${KIND_IMAGE} ]]; then
-    export KIND_IMAGE=r82wei/kind:v0.27.0
+    export KIND_IMAGE=r82wei/kind:v0.33.0
     echo "KIND_IMAGE=${KIND_IMAGE}" >> ${KDE_ENV_FILE}
 fi
 if [[ -z ${K3D_IMAGE} ]]; then

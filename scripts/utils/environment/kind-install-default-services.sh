@@ -17,7 +17,10 @@ metadata:
 provisioner: rancher.io/local-path
 parameters:
   archiveOnDelete: 'false'
-  pathPattern: "{{ .PVC.Namespace }}/{{ .PVC.Name }}"
+  # 結尾的 / 是必要的：kind v0.33.0 內建的 provisioner（上游 v0.0.34）要求渲染結果以
+  # "<namespace>/<pvc>/" 開頭，少了 / 會報 "pathPattern must start with ..." 而無法建立 PV。
+  # 實際目錄經正規化後仍是 <namespace>/<pvc>；舊版 provisioner 也適用。
+  pathPattern: "{{ .PVC.Namespace }}/{{ .PVC.Name }}/"
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 EOF
