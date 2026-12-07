@@ -237,13 +237,16 @@ kde proj data <project_name> restore <tag> -f                # 目標目錄非�
 # 列出存檔
 kde proj data <project_name> list                 # 本機（標示已推送、長期保留、data.env 引用的那份）
 kde proj data <project_name> list --remote        # registry 上的 tag
+
+# 刪除一份本機存檔（不動 registry）；非互動環境要帶 -y
+kde proj data <project_name> delete <tag> [-y]
 ```
 
 | 設定 | 位置 | 說明 |
 |---|---|---|
 | `KDE_DATA_REPOSITORY` | `kde.env`（可在 `project.env` 覆寫） | 推送的 registry，例如 `registry.example.com/kde-data`，沒有預設值 |
 | `KDE_DATA_EXCLUDE` | `project.env` | 不保存的 PVC，逗號分隔（只有黑名單） |
-| `KDE_DATA_KEEP` | `kde.env` / `project.env` | 本機保留份數（預設 5），超過時逐一詢問刪除或長期保留 |
+| `KDE_DATA_KEEP` | `kde.env` / `project.env` | 本機保留份數（預設 5），超過時逐一詢問刪除或長期保留；非互動環境只警告，用 `delete <tag> -y` 清理 |
 
 workspace 的 `.gitignore` 必須有 `/.kde-data`（既有 workspace 請手動加上），否則 `save` 會拒絕。pipeline 部署時不可以再次 init 或 seed。詳見 [專案文件](../../../../docs/core/project.md)。
 

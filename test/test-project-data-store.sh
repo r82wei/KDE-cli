@@ -191,6 +191,41 @@ delete_project_data p1 s6 >/dev/null 2>&1; RC=$?
 check "另一個 tag 指向同一個 manifest → 拒絕" test ${RC} -eq 1
 check "兩個 tag 都還在" test "$(tags)" == "s1 s2 s3 s4 s5 s6 s7"
 
+echo "--- delete 指令（delete_project_data_command）---"
+DATA_YES=false
+reset_fake
+add_six
+OUT=$(delete_project_data_command p1 nope 2>&1); RC=$?
+check "tag 不存在 → 回傳 1" test ${RC} -eq 1
+check "提示用 list 查看" grep -q "list" <<< "${OUT}"
+OUT=$(delete_project_data_command p1 s1 <<< "n"); RC=$?
+check "回答 n → 回傳 0" test ${RC} -eq 0
+check "回答 n → 沒有刪除" test "$(tags)" == "s1 s2 s3 s4 s5 s6"
+check "沒推送的警告無法取回" grep -q "刪除後無法取回" <<< "${OUT}"
+OUT=$(delete_project_data_command p1 s1 <<< "y"); RC=$?
+check "回答 y → 回傳 0" test ${RC} -eq 0
+check "回答 y → 刪除 s1" test "$(tags)" == "s2 s3 s4 s5 s6"
+STUB_TTY=false
+OUT=$(delete_project_data_command p1 s2 < /dev/null 2>&1); RC=$?
+check "非互動沒帶 -y → 回傳 1" test ${RC} -eq 1
+check "非互動沒帶 -y → 沒有刪除" test "$(tags)" == "s2 s3 s4 s5 s6"
+check "非互動沒帶 -y → 提示要 -y" grep -q -- "-y" <<< "${OUT}"
+mark_project_data_kept p1 s2
+mark_project_data_pushed p1 s2 "reg/x@$(awk -F'\t' '$1=="s2"{print $2}' "${FAKE_TAGS}")"
+printf 'KDE_DATA_REF=reg/x@%s\n' "$(awk -F'\t' '$1=="s2"{print $2}' "${FAKE_TAGS}")" > "${ENVIROMENTS_PATH}/dev/namespaces/p1/data.env"
+DATA_YES=true
+OUT=$(delete_project_data_command p1 s2 < /dev/null 2>&1); RC=$?
+check "非互動帶 -y → 回傳 0" test ${RC} -eq 0
+check "非互動帶 -y → 刪除 s2" test "$(tags)" == "s3 s4 s5 s6"
+check "提示長期保留" grep -q "長期保留" <<< "${OUT}"
+check "提示已推送、可從 registry 取回" grep -q "仍可從 registry 取回" <<< "${OUT}"
+check "提示 data.env 引用這份" grep -q "data.env 目前引用" <<< "${OUT}"
+check "kept 記錄一併移除" test "$(is_project_data_kept p1 s2)" == "false"
+check "pushed 記錄一併移除" test "$(is_project_data_pushed p1 s2)" == "false"
+rm -f "${ENVIROMENTS_PATH}/dev/namespaces/p1/data.env"
+DATA_YES=false
+STUB_TTY=true
+
 echo "--- list（本機）---"
 reset_fake
 DATA_REMOTE=false

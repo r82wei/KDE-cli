@@ -80,7 +80,7 @@ workspace 的 `.gitignore` 以 `environments/*/namespaces/*/*/` 把所有子目�
 
 ### 指令名稱：`kde proj data`
 
-8. 指令為 `kde proj data <proj> save|push|restore|list`。
+8. 指令為 `kde proj data <proj> save|push|restore|list|delete`。
 
    不用 `snapshot`：VM 的 snapshot 會連記憶體狀態一起保存，使用者可能誤以為這裡也是。這裡保存的是停止服務後磁碟上的 data，不含任何執行中的狀態。
 
@@ -116,6 +116,7 @@ workspace 的 `.gitignore` 以 `environments/*/namespaces/*/*/` 把所有子目�
     - 選擇保留的，標記為長期保留，之後不算進五份，也不再詢問
     - 詢問時標示哪幾份已推送到 registry（刪掉本機副本仍可從 registry 取回）
     - 非互動環境無法詢問，一律不刪，只印警告
+    - 另外提供 `kde proj data <proj> delete <tag>` 手動刪除一份本機存檔（不動 registry）。互動時確認後刪除；非互動環境要帶 `-y`，讓 agent 與 CI 也能清理
 
 ### 還原
 

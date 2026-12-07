@@ -42,10 +42,12 @@ show_project_data_help() {
     echo "                      還原存檔（專案必須沒在跑）。不帶參數時讀 data.env 的 KDE_DATA_REF；"
     echo "                      不含 / 的是本機 tag，含 / 的是 registry reference"
     echo "  list    [--remote]  列出本機的存檔；--remote 改列 registry 上的 tag"
+    echo "  delete  <tag> [-y|--yes]"
+    echo "                      刪除一份本機存檔（不影響 registry 上的副本）。非互動環境要帶 -y"
     echo ""
     echo "option:"
     echo "  -t, --tag <tag>     save 的 tag（預設為時間戳 YYYYMMDD-HHMMSS）"
-    echo "  -y, --yes           save 時不詢問，直接停止服務，或直接啟動環境並部署"
+    echo "  -y, --yes           save 時不詢問，直接停止服務，或直接啟動環境並部署；delete 時不確認，直接刪除"
     echo "      --push          save 完直接推送，不詢問"
     echo "  -f, --force         restore 時目標目錄非空也繼續（舊目錄改名為 <dir>.bak-<時間戳>，不刪除）"
     echo "      --remote        list 時列出 registry 上的 tag"
@@ -90,7 +92,7 @@ parse_project_data_args() {
             show_project_data_help
             return 2
             ;;
-        save|push|restore|list)
+        save|push|restore|list|delete)
             DATA_ACTION="$1"
             shift
             ;;
@@ -125,8 +127,8 @@ parse_project_data_args() {
                 shift 2
                 ;;
             -y|--yes)
-                if [[ "${DATA_ACTION}" != "save" ]]; then
-                    echo "❌ $1 只能用在 save" >&2
+                if [[ "${DATA_ACTION}" != "save" && "${DATA_ACTION}" != "delete" ]]; then
+                    echo "❌ $1 只能用在 save 或 delete" >&2
                     return 1
                 fi
                 DATA_YES=true
@@ -168,7 +170,7 @@ parse_project_data_args() {
                     return 1
                 fi
                 case "${DATA_ACTION}" in
-                    push)
+                    push|delete)
                         if [[ $(is_valid_data_tag "$1") != "true" ]]; then
                             echo "❌ 無效的 tag：$1" >&2
                             return 1
@@ -188,6 +190,11 @@ parse_project_data_args() {
                 ;;
         esac
     done
+
+    if [[ "${DATA_ACTION}" == "delete" && -z "${DATA_TAG}" ]]; then
+        echo "❌ delete 需要指定要刪除的 tag（可用 kde proj data <project> list 查看）" >&2
+        return 1
+    fi
 
     return 0
 }
@@ -1101,6 +1108,51 @@ delete_project_data() {
     return 0
 }
 
+# kde proj data <project> delete <tag> [-y]：手動刪除一份本機存檔。
+# 非互動環境沒辦法靠保留規則清理（prune 只會警告），所以提供這個指令，帶 -y 才刪。
+# 只刪本機，不動 registry；長期保留的存檔也可以刪，刪除前會特別提示。
+delete_project_data_command() {
+    local proj=$1 tag=$2 project_path ref_digest answer
+    project_path="${ENVIROMENTS_PATH}/${CUR_ENV}/${VOLUMES_DIR}/${proj}"
+    load_project_data_index "${proj}" || return 1
+    if [[ -z "${DATA_INDEX_DIGEST[${tag}]}" ]]; then
+        echo "❌ ${proj} 在本機沒有 tag 為 ${tag} 的存檔（可用 kde proj data ${proj} list 查看）" >&2
+        return 1
+    fi
+
+    echo "  ${tag}  建立於 ${DATA_INDEX_CREATED[${tag}]:-?}  $(format_project_data_size "${DATA_INDEX_SIZE[${tag}]:-0}")"
+    if [[ $(is_project_data_pushed "${proj}" "${tag}") == "true" ]]; then
+        echo "  已推送到 $(get_project_data_pushed_ref "${proj}" "${tag}")，刪除本機副本後仍可從 registry 取回"
+    else
+        echo "  ⚠️  沒有推送到 registry，刪除後無法取回"
+    fi
+    if [[ $(is_project_data_kept "${proj}" "${tag}") == "true" ]]; then
+        echo "  ⚠️  這份存檔標記為長期保留"
+    fi
+    ref_digest=$(read_project_data_manifest "${project_path}/data.env" KDE_DATA_REF)
+    if [[ "${ref_digest}" == *@sha256:* && "${DATA_INDEX_DIGEST[${tag}]}" == "${ref_digest##*@}" ]]; then
+        echo "  data.env 目前引用這份存檔；registry 上還有的話，restore 仍可從 registry 取回"
+    fi
+
+    if [[ "${DATA_YES}" != "true" ]]; then
+        if [[ $(is_project_data_tty) != "true" ]]; then
+            echo "❌ 非互動環境刪除存檔需要帶 -y" >&2
+            return 1
+        fi
+        echo -n "  確定刪除這份本機存檔？(y/N) "
+        answer=""
+        read -r answer || true
+        if [[ "${answer}" != "y" && "${answer}" != "Y" ]]; then
+            echo "  已取消"
+            return 0
+        fi
+    fi
+
+    delete_project_data "${proj}" "${tag}" || return 1
+    echo "  已刪除 ${tag}"
+    return 0
+}
+
 # 本機保留規則（ADR-0001 決策 14）：沒有標記長期保留的存檔超過 KDE_DATA_KEEP 份時，
 # 由舊到新逐一詢問，直到不超過上限。保留的標記為長期保留，之後不算進份數、也不再詢問。
 # 非互動環境無法詢問，一律不刪，只印警告。
@@ -1127,7 +1179,7 @@ prune_project_data() {
 
     if [[ $(is_project_data_tty) != "true" ]]; then
         echo "⚠️  ${proj} 在本機有 ${count} 份存檔（不含長期保留），超過上限 ${keep} 份 ${over} 份；非互動環境不會刪除"
-        echo "   要清理請在終端機執行一次 kde proj data ${proj} save（會逐一詢問），或調高 KDE_DATA_KEEP"
+        echo "   要清理請執行 kde proj data ${proj} delete <tag> -y，或調高 KDE_DATA_KEEP"
         echo "   本機存檔位於 $(get_project_data_dir "${proj}")"
         return 0
     fi

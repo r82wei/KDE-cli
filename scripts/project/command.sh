@@ -25,7 +25,7 @@ show_help() {
     echo "  remove, rm          刪除專案"
     echo "  exec                進入專案 container"
     echo "  ingress             建立 ingress"
-    echo "  data <action>       保存／推送／還原專案的 data（PVC 目錄），action：save|push|restore|list"
+    echo "  data <action>       保存／推送／還原專案的 data（PVC 目錄），action：save|push|restore|list|delete"
     echo "                      （詳見 kde proj data -h）"
 }
 
@@ -348,6 +348,7 @@ case "${COMMAND}" in
             push) push_project_data "${PROJECT_NAME}" "${DATA_TAG}" || rc=$? ;;
             restore) restore_project_data "${PROJECT_NAME}" || rc=$? ;;
             list) list_project_data "${PROJECT_NAME}" || rc=$? ;;
+            delete) delete_project_data_command "${PROJECT_NAME}" "${DATA_TAG}" || rc=$? ;;
         esac
         exit ${rc}
         ;;

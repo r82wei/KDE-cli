@@ -347,6 +347,7 @@ kde proj data <project> save -y [--push] [-t <tag>]   # save to <workspace>/.kde
 kde proj data <project> push [<tag>]                  # push to $KDE_DATA_REPOSITORY, writes data.env
 kde proj data <project> list [--remote]
 kde proj data <project> restore [<tag>|<ref>] [-f]    # no argument: the KDE_DATA_REF in data.env
+kde proj data <project> delete <tag> -y               # delete one local save (registry untouched); -y required without a TTY
 ```
 
 - What counts as data comes from the cluster's PVC list; a PVC directory that is a git repo is code and is
@@ -376,6 +377,7 @@ None of these ask for confirmation, so the check has to come from you:
 | `kde proj undeploy` with no `undeploy.sh` (kind / k3d) | Deletes the whole namespace. |
 | `kde proj data <project> save -y` | Stops the service while saving (undeploy, then redeploy); may start the environment and deploy first, then undo that. |
 | `kde proj data <project> restore -f` | Replaces the PVC directories with the saved ones (old ones are renamed to `.bak-<timestamp>`, not deleted). |
+| `kde proj data <project> delete <tag> -y` | Deletes one local save under `.kde-data/` (layers shared with other saves are kept; the registry copy is untouched). A save that was never pushed cannot be recovered. |
 | `kde telepresence replace` | Stops the remote pod while the session is active. |
 | `kde cloudflare-tunnel … -d <domain>` | Deletes and recreates the tunnel of the same name and **overwrites the existing DNS record** for that domain. |
 

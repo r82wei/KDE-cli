@@ -394,6 +394,7 @@ kde proj data <project> save    [-t|--tag <tag>] [-y|--yes] [--push]   # 存檔�
 kde proj data <project> push    [<tag>]                                # 推到 registry（預設最新一份），寫入 data.env
 kde proj data <project> restore [<tag>|<ref>] [-f|--force]             # 還原
 kde proj data <project> list    [--remote]                             # 列出本機（或 registry 上）的存檔
+kde proj data <project> delete  <tag> [-y|--yes]                       # 刪除一份本機存檔（不動 registry）
 kde proj data -h
 ```
 
@@ -432,7 +433,8 @@ PVC 清單只能從叢集查詢，而 data 要在服務停止之後打包才一�
 存檔一律先存在 workspace 根目錄的 `.kde-data/<env>/<project>/`（OCI layout）。同一個專案的所有存檔共用 layer，內容沒變的 PVC 只存一份。
 
 - 每個專案在本機保留 `KDE_DATA_KEEP` 份（預設 5）。超過時由舊到新逐一詢問要刪除還是長期保留；長期保留的之後不算進份數、也不再詢問。詢問時會標示哪些已推送到 registry（刪掉本機副本仍可取回）
-- 非互動環境不會刪除，只印警告
+- 非互動環境不會刪除，只印警告；要清理請用 `kde proj data <project> delete <tag> -y`
+- `delete` 會先顯示這份存檔的建立時間、大小、是否已推送、是否長期保留、是否被 data.env 引用，確認後才刪；非互動環境沒帶 `-y` 會拒絕。共用的 layer 不會被刪
 - **`.kde-data/` 必須被 gitignore**。workspace 是 git repo 而沒有排除時，`save` 會拒絕執行。新的 workspace 由 `kde init` 的範本帶入；既有的 workspace 請手動在 `.gitignore` 加上 `/.kde-data`
 
 **推送到 registry 與 data.env**

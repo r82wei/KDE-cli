@@ -32,7 +32,7 @@ non-interactive form below, or hand the command to the user.
 | Switch environment | `kde use <env>` |
 | Stop / remove an environment | `kde stop [env] [-f]`, `kde rm <env>` (both destructive, see SKILL.md) |
 | Reset an environment to the committed state | `kde reset <env> -y [--untracked] [--modified]` (destructive, see SKILL.md; `-y` alone keeps un-added and modified files) |
-| Save / push / restore project data | `kde proj data <project> save -y [--push]`, `push [<tag>]`, `list [--remote]`, `restore [<tag>\|<ref>] [-f]` (save stops the service; restore needs the project undeployed — see SKILL.md) |
+| Save / push / restore project data | `kde proj data <project> save -y [--push]`, `push [<tag>]`, `list [--remote]`, `restore [<tag>\|<ref>] [-f]`, `delete <tag> -y` (save stops the service; restore needs the project undeployed — see SKILL.md) |
 | List projects / pods | `kde proj ls`, `kde proj pod <project>` |
 | Pod logs | `kde proj tail <project> <pod> [lines] --no-tty` |
 | Command in a pod | `kde proj pod-exec <project> <pod> --command "<cmd>"` |

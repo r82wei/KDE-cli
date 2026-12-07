@@ -84,6 +84,16 @@ parse restore --push; check "restore --push → 1" test ${RC} -eq 1
 parse save -f; check "save -f → 1" test ${RC} -eq 1
 parse save --remote; check "save --remote → 1" test ${RC} -eq 1
 parse list -t x; check "list -t → 1" test ${RC} -eq 1
+
+echo "--- delete ---"
+parse delete s1; check "delete s1 → DATA_TAG=s1" test ${RC} -eq 0 -a "${DATA_TAG}" == "s1" -a "${DATA_YES}" == "false"
+parse delete s1 -y; check "delete s1 -y → DATA_YES=true" test ${RC} -eq 0 -a "${DATA_YES}" == "true"
+parse delete -y s1; check "delete -y s1（旗標在前）" test ${RC} -eq 0 -a "${DATA_TAG}" == "s1"
+parse delete; check "delete 沒有 tag → 1" test ${RC} -eq 1
+parse delete -y; check "delete -y 沒有 tag → 1" test ${RC} -eq 1
+parse delete a b; check "delete 只收一個 tag → 1" test ${RC} -eq 1
+parse delete "a/b"; check "delete 無效 tag → 1" test ${RC} -eq 1
+parse delete s1 --push; check "delete --push → 1" test ${RC} -eq 1
 parse restore -y; check "restore -y → 1" test ${RC} -eq 1
 
 echo ""
