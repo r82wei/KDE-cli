@@ -413,6 +413,67 @@ kde proj pipeline myapp
 
 ## 進階主題
 
+### 和正式環境的 CI/CD 共用部署腳本
+
+KDE 的 pipeline 是給開發用的，不取代 GitHub Actions、GitLab CI 或 Argo CD。但兩者可以共用同一套部署邏輯：把部署腳本和 helm chart 放在專案 repo 裡，KDE 的 stage 腳本和正式環境的 CI job 都呼叫它，只換變數和 image 來源。
+
+這樣做有兩個好處：
+
+- **開發時的部署方式，就是上線時的部署方式。** 本機跑的是同一份 helm chart 和同一支部署腳本，差別只在 values。
+- **CI/CD 的修改可以先在本機驗證。** 改 helm chart 或部署腳本時，先用 `kde proj deploy` 跑過，再推上去讓 CI 跑。
+
+#### 結構
+
+```
+<workspace>/environments/<env>/namespaces/<project>/   ← KDE workspace repo
+├── project.env      ← KDE 這一側的變數
+├── build.sh         ← KDE stage
+├── deploy.sh        ← KDE stage：準備 KDE 才需要的東西，再 source 共用腳本
+└── <repo>/                                          ← 專案 repo
+    ├── .gitlab-ci.yml     ← CI 這一側的變數與 job，也呼叫共用腳本
+    └── deploy/
+        ├── deploy.sh      ← ★ 共用的部署腳本（helm upgrade）
+        ├── helm/          ← ★ 共用的 helm chart
+        └── values/
+            ├── kde.yaml       ← 本機開發：dev mode、不建置 image
+            ├── staging.yaml
+            └── prod.yaml
+```
+
+KDE 這一側的 `deploy.sh`：
+
+```bash
+#!/bin/bash
+# KDE 才需要的準備：建立掛 code 的 PVC、向使用者詢問變數……
+# （互動式的步驟都放在這裡，不要放進共用腳本）
+
+export ENV=kde
+cd my-app
+source deploy/deploy.sh
+```
+
+#### 共用腳本的三條約束
+
+同一支腳本要在 KDE 和 CI 兩邊跑，所以寫的時候要守住三條約束：
+
+**1. 不能互動。**
+
+CI 沒有終端機可以回答提示。需要使用者輸入的值，例如網域，要在 KDE 自己的 `deploy.sh` 裡先取得（詢問後存進專案的 `.env`），再 source 共用腳本。共用腳本只讀變數，不提示。
+
+**2. 不能假設只有 CI 才有的變數存在。**
+
+例如 image tag 只有 CI 建置後才會設定。無條件寫成 `--set image.tag=${IMAGE_TAG}`，在 KDE 上會用空字串蓋掉 `values/kde.yaml` 的預設值。用 `${VAR:+...}` 只在有值時才帶入：
+
+```bash
+helm upgrade --install my-app ./deploy/helm \
+  -f "deploy/values/${ENV}.yaml" \
+  ${IMAGE_TAG:+--set image.tag=${IMAGE_TAG}}
+```
+
+**3. 不能假設只有 KDE 才有的東西存在。**
+
+例如 KDE 有掛 code 用的 PVC，`$UID` 是開發者的 uid；CI 上沒有那個 PVC，`$UID` 是 runner 的。這些東西只在 dev mode 的 values 裡用到，共用腳本可以把它們帶過去，但不要拿它們來判斷現在是在 KDE 還是 CI 上。要分辨環境，就明確傳入一個變數，例如上面的 `ENV`。
+
 ### 自訂 Pipeline 階段掛載
 
 可以為特定 Pipeline 階段設定額外的檔案掛載：

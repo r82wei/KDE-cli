@@ -395,6 +395,12 @@ When working with a project at `environments/<env>/namespaces/<project>/`:
 Variables load in this order (later overrides earlier):
 `kde.env` → `k8s.env` → env `.env` → `project.env` → project `.env` → `.pipeline.env`
 
+A stage script may `source` a deployment script from the project repo that production
+CI (GitLab CI, GitHub Actions…) also runs. Before editing such a shared script, keep it
+working on both sides: no prompts (ask in the KDE `deploy.sh` first), pass CI-only
+variables with `${VAR:+...}`, and never use KDE-only things (the code PVC, `$UID`) to
+detect where it runs. See "和正式環境的 CI/CD 共用部署腳本" in `docs/core/cicd-pipeline.md`.
+
 ## `kde proj create` vs `kde proj fetch`
 
 | Command | Use when |
