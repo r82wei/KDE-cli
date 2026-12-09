@@ -13,7 +13,7 @@ get_k3d_containers() {
     ENV_NAME=$1
     # 只比對 k3d 自己建立的節點容器：k3d-<env>-server-N、k3d-<env>-agent-N、k3d-<env>-serverlb。
     # 結尾必須加 $ 錨點：stop 會 docker rm -v 這些容器，不能誤刪名稱相近的其他容器。
-    echo $(docker ps --format "{{.Names}}" --filter "name=^k3d-${ENV_NAME}-((server|agent)-[0-9]+|serverlb)$")
+    echo $(docker ps --format "{{.Names}}" --filter "name=^k3d-$(escape_regex "${ENV_NAME}")-((server|agent)-[0-9]+|serverlb)$")
 }
 
 stop_k3d() {
@@ -70,7 +70,7 @@ K3D_BUILTIN_LOCAL_STORAGE_MANIFEST=/var/lib/rancher/k3s/server/manifests/local-s
 
 get_k3d_server_containers() {
     ENV_NAME=$1
-    docker ps --format "{{.Names}}" --filter "name=^k3d-${ENV_NAME}-server-[0-9]+$"
+    docker ps --format "{{.Names}}" --filter "name=^k3d-$(escape_regex "${ENV_NAME}")-server-[0-9]+$"
 }
 
 # 檢查 k3s 內建的 local-storage 是否仍然啟用（任一 server 節點有內建 manifest 即視為啟用）

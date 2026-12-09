@@ -57,6 +57,11 @@ RUNNING_CONTAINERS=(
     k3d-dev2-server-0
     k3d-dev-x-server-0
     dev-workspace
+    # 環境名稱含 regex 特殊字元：`.` 未跳脫時會比對到任意字元
+    a.b-control-plane            # kind 環境 a.b 的節點
+    axb-control-plane            # 另一個 kind 環境 axb，不屬於 a.b
+    k3d-v1.2-server-0            # k3d 環境 v1.2 的節點
+    k3d-v1x2-server-0            # 另一個 k3d 環境 v1x2，不屬於 v1.2
 )
 
 docker() {
@@ -110,6 +115,8 @@ echo "--- kind ---"
 check_set "anyong 只找到自己的節點" "${KIND_ANYONG}" "$(get_kind_containers anyong)"
 check_set "anyong-dev 只找到自己的節點" "anyong-dev-control-plane" "$(get_kind_containers anyong-dev)"
 
+check_set "a.b 只找到自己的節點（「.」只比對字面值）" "a.b-control-plane" "$(get_kind_containers a.b)"
+
 : > ${DOCKER_LOG}
 stop_kind anyong > /dev/null
 check_set "stop anyong 只刪自己的節點（不含 anyong-workspace）" "${KIND_ANYONG}" "$(removed_containers)"
@@ -122,6 +129,10 @@ echo ""
 echo "--- k3d ---"
 check_set "dev 只找到自己的節點" "${K3D_DEV}" "$(get_k3d_containers dev)"
 check_set "dev2 只找到自己的節點" "k3d-dev2-server-0" "$(get_k3d_containers dev2)"
+
+check_set "v1.2 只找到自己的節點（「.」只比對字面值）" "k3d-v1.2-server-0" "$(get_k3d_containers v1.2)"
+check_set "server 節點清單只有 server-N" "k3d-dev-server-0" "$(get_k3d_server_containers dev)"
+check_set "v1.2 的 server 節點清單（「.」只比對字面值）" "k3d-v1.2-server-0" "$(get_k3d_server_containers v1.2)"
 
 : > ${DOCKER_LOG}
 stop_k3d dev > /dev/null

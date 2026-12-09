@@ -1,5 +1,12 @@
 #!/bin/bash
 
+# 把字串中的 regex 特殊字元加上反斜線，讓它在 docker ps --filter "name=<regex>" 裡只比對字面值。
+# 環境名稱會被組進節點容器的比對條件，而 stop 會 docker rm -v 比對到的容器；
+# 名稱裡若有 `.` 之類的字元沒跳脫，就可能比對到別的容器。
+escape_regex() {
+    printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
+}
+
 # 檢查 $1 的環境在 enviroments 底下是否存在，而且 enviroments 底下有 ENV_NAME 資料夾，而且存在 k8s.env 檔案，存在則回傳 true，不存在則回傳 false
 is_env_exist() {
     ENV_NAME=$1

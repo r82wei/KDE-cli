@@ -15,7 +15,7 @@ get_kind_containers() {
     # 以及多 control-plane 時的 <env>-external-load-balancer。
     # 結尾必須加 $ 錨點：stop 會 docker rm -v 這些容器，若只比對前綴，
     # 名稱以「<env>-」開頭的其他容器（例如 code-server 的 <env>-workspace）也會被刪掉。
-    echo $(docker ps --format "{{.Names}}" --filter "name=^${ENV_NAME}-((control-plane|worker)[0-9]*|external-load-balancer)$")
+    echo $(docker ps --format "{{.Names}}" --filter "name=^$(escape_regex "${ENV_NAME}")-((control-plane|worker)[0-9]*|external-load-balancer)$")
 }
 
 stop_kind() {
