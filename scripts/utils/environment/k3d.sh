@@ -11,7 +11,9 @@ is_k3d_init() {
 
 get_k3d_containers() {
     ENV_NAME=$1
-    echo $(docker ps --format "{{.Names}}" --filter "name=^k3d-${ENV_NAME}-server*")
+    # 只比對 k3d 自己建立的節點容器：k3d-<env>-server-N、k3d-<env>-agent-N、k3d-<env>-serverlb。
+    # 結尾必須加 $ 錨點：stop 會 docker rm -v 這些容器，不能誤刪名稱相近的其他容器。
+    echo $(docker ps --format "{{.Names}}" --filter "name=^k3d-${ENV_NAME}-((server|agent)-[0-9]+|serverlb)$")
 }
 
 stop_k3d() {

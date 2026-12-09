@@ -55,7 +55,7 @@ Current tests, grouped by what they cover:
 | openclaw 備份/還原 | `test-openclaw-backup.sh` |
 | openclaw 映像 | `test-openclaw-image-tags.sh` |
 | k9s | `test-k9s-user-env.sh` |
-| Environment | `test-kind-config-env.sh`, `test-env-stop-volumes.sh`, `test-k3d-local-storage.sh` |
+| Environment | `test-kind-config-env.sh`, `test-env-stop-volumes.sh`, `test-env-container-filter.sh`, `test-k3d-local-storage.sh` |
 | Workspace 定位 | `test-kde-path-resolution.sh` |
 | Workspace 初始化 | `test-kde-init.sh` |
 | 環境重置 | `test-kde-reset.sh`（互動部分用 `script(1)` 模擬終端，沒有就略過） |
